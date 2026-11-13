@@ -26,8 +26,10 @@
 import { spawn } from 'node:child_process';
 import { existsSync, appendFileSync, mkdirSync, statSync, renameSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const name = 'dsh-model-radar';
 const inject = ['webServer', 'sessions', 'connection'];
@@ -522,6 +524,26 @@ function refreshCreditsSnapshot(config, selfHost) {
   return creditsRefreshRun;
 }
 
+/* The entry the running host was started from. Inside a packaged Electron host
+   this is a path under app.asar, which is exactly the module tree the process
+   itself resolves against — the only anchor that can see asar-bundled packages. */
+function hostEntry() {
+  const entry = process.argv[1];
+  return typeof entry === 'string' && isAbsolute(entry) ? entry : undefined;
+}
+
+/* Resolve a package name the way the host resolves it, or undefined when this
+   host cannot see it. Never throws: a host without the package simply degrades. */
+function hostModuleUrl(name) {
+  const entry = hostEntry();
+  if (entry === undefined) return undefined;
+  try {
+    return pathToFileURL(createRequire(entry).resolve(name)).href;
+  } catch {
+    return undefined;
+  }
+}
+
 async function handleSelect(ctx, body) {
   const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
   const provider = typeof body.provider === 'string' ? body.provider : '';
@@ -562,7 +584,15 @@ async function handleSelect(ctx, body) {
      second argument to do. The appended event is the durable write either way. */
   agent.session.append('model/selection', selection);
   try {
-    const { installModelSelection } = await import('@deepseek-ai/dsh-agent');
+    /* A bare specifier resolves against THIS file's location, which under a
+       link: install has no node_modules above it; dsh-agent is an asar-bundled
+       package only the host process can see. Try the bare name first (normal
+       installs), then fall back to the host's own resolution anchor. */
+    let agentSource;
+    try { agentSource = import.meta.resolve('@deepseek-ai/dsh-agent'); } catch { agentSource = undefined; }
+    agentSource ??= hostModuleUrl('@deepseek-ai/dsh-agent');
+    if (agentSource === undefined) return { ok: true, selection, via: 'append-only' };
+    const { installModelSelection } = await import(agentSource);
     installModelSelection(agent.ctx);
   } catch {
     /* No dsh-agent on this host: the appended event is still durable and the
