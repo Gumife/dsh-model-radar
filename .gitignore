@@ -3,3 +3,7 @@ node_modules/
 *.bak-*
 *.log
 .DS_Store
+
+# build-preview.mjs 生成的截图，每次重跑都会变，不进仓库
+*.png
+
