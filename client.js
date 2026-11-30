@@ -382,8 +382,6 @@ window.__ModuleLoader__.load({
    handful of sub-4px spans costs nothing measurable, and at 0 the browser drops
    it entirely — so the bottom rung is exactly as cheap as it was before. */
 .mr-rail .p{position:absolute;border-radius:50%;background:var(--mr-dot);
-  box-shadow:0 0 var(--glow,0px) rgba(255,255,255,.95),
-             0 0 calc(var(--glow,0px) * 2.4) rgba(190,200,255,.75);
   transform:translate(-50%,-50%);
   animation:mr-drift var(--dur,1.6s) linear infinite,
             mr-sway calc(var(--dur,1.6s) * 1.9) ease-in-out infinite alternate;
@@ -417,12 +415,102 @@ window.__ModuleLoader__.load({
    switch keeps the same look when frozen: the dust still gives the capsule its
    texture, it just stops travelling. */
 .mr-rail.still .p{animation:none;opacity:var(--o-max,.5)}
+/* ══ Energy layer ═════════════════════════════════════════════════════════
+   Everything here is inert until the rung passes the middle of the ladder:
+   .fill.hot and .ring only exist at heat > 0.35, and their intensities are
+   inline custom properties driven by that same heat. The calm end of the bar
+   therefore renders exactly the pixels it rendered before this feature — no
+   hidden cost, no colour shift, nothing to explain.
+
+   The pieces are deliberately independent elements rather than more keyframes
+   on the grains. They are different KINDS of motion: grains flow ALONG the bar,
+   rings expand OUTWARD from the knob, the sweep crosses the capsule once per
+   cycle. One element cannot carry three such tempos. */
+
+/* Outer bloom: the whole capsule appears lit from inside. A box-shadow rather
+   than a filter so it does not create a stacking context (which would trap the
+   particles' own shadows inside the fill). */
+.mr-rail .fill.hot{box-shadow:0 0 var(--halo,0px) rgba(190,205,255,.95),
+  0 0 calc(var(--halo,0px) * 2.2) rgba(120,145,255,.6),
+  0 0 calc(var(--halo,0px) * 4) rgba(100,120,255,.32)}
+
+/* The sweep. A narrow bright band travelling left→right inside the capsule.
+   skewX gives it a leading edge; without that it reads as a sliding rectangle
+   instead of a wavefront. mix-blend-mode:screen lets it add light to the
+   gradient underneath rather than paint over it — the difference between
+   "a white bar crossed it" and "the bar lit up". */
+/* Two stacked bands, not one: a hot white core and a wide coloured bleed
+   behind it. A single gradient reads as a white bar sliding past; the pair
+   reads as something burning its way through — the core gives the edge, the
+   bleed gives the heat. Both are ::before/::after so the sweep stays one node. */
+.mr-rail .fill.hot .sweep{position:absolute;top:-3px;bottom:-3px;left:-46%;width:44%;
+  transform:skewX(-18deg);pointer-events:none;mix-blend-mode:screen;
+  animation:mr-sweep var(--sweep-dur,1.8s) cubic-bezier(.4,0,.5,1) infinite}
+.mr-rail .fill.hot .sweep::before{content:'';position:absolute;inset:0;
+  background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,.35) 30%,
+    rgba(255,255,255,1) 50%,rgba(255,255,255,.35) 70%,transparent 100%)}
+.mr-rail .fill.hot .sweep::after{content:'';position:absolute;inset:-40% -30%;
+  background:radial-gradient(ellipse at center,rgba(190,210,255,.8),transparent 68%);
+  filter:blur(2px)}
+@keyframes mr-sweep{
+  0%{left:-48%;opacity:0}
+  10%{opacity:calc(var(--hot,1) * 1.1)}
+  70%{opacity:calc(var(--hot,1) * .75)}
+  100%{left:106%;opacity:0}
+}
+
+/* Rings. Positioned on the rail (NOT inside .fill) because the fill clips to
+   its rounded ends — a ring expanding from the knob would be cut in half the
+   moment it crossed the edge, which is the opposite of what an expanding pulse
+   should look like. */
+.mr-rail .ring{position:absolute;top:11px;width:22px;height:22px;
+  margin-left:-11px;margin-top:-11px;border-radius:50%;
+  border:2px solid rgba(225,235,255,1);pointer-events:none;
+  box-shadow:0 0 6px rgba(200,215,255,.95),0 0 14px rgba(140,165,255,.7),
+    inset 0 0 6px rgba(255,255,255,.6);
+  animation:mr-pulse var(--ring-dur,1.6s) cubic-bezier(.2,.7,.3,1) infinite;
+  animation-delay:var(--ring-delay,0s)}
+@keyframes mr-pulse{
+  0%{transform:scale(.35);opacity:0}
+  15%{opacity:calc(var(--hot,1) * 1);border-width:2.5px}
+  60%{opacity:calc(var(--hot,1) * .5)}
+  100%{transform:scale(calc(var(--ring-size,20) / 22));opacity:0;border-width:.5px}
+}
+
+/* Spark cores: the few grains promoted from dots to burning points. The ring
+   around them is what sells "this one is different" — a bigger white dot alone
+   just reads as a bigger dot. */
+.mr-rail .p.core{background:#fff;
+  box-shadow:0 0 calc(var(--glow,3px) * 1.6) rgba(255,255,255,1),
+             0 0 calc(var(--glow,3px) * 3.4) rgba(170,190,255,.9),
+             0 0 calc(var(--glow,3px) * 1.2) rgba(255,255,255,.9) inset}
+.mr-rail .p.core::after{content:'';position:absolute;inset:-140%;border-radius:50%;
+  border:1px solid rgba(220,230,255,calc(var(--core,1) * .75))}
+
+/* Comet tails. --tail is 0 below the halfway mark, so this adds nothing to the
+   calm end. Grains travel RIGHT, so the tail is a glow offset to the LEFT of
+   the grain — a negative-x box-shadow is the cheapest possible streak (no
+   pseudo-element, no extra node) and it inherits the grain's own opacity, so
+   a faint grain gets a faint tail for free. */
+.mr-rail .p{box-shadow:calc(var(--tail,0px) * -1) 0 calc(var(--tail,0px) * 1.6) rgba(190,210,255,.55),
+            0 0 var(--glow,0px) rgba(255,255,255,.95),
+            0 0 calc(var(--glow,0px) * 2.4) rgba(190,200,255,.75)}
+
 .mr-rail .knob{position:absolute;top:0;width:22px;height:22px;margin-left:-11px;
   border-radius:50%;background:#fff;pointer-events:none;
   box-shadow:0 1px 3px rgba(0,0,0,.28);
   /* The knob answers the pointer directly — grabbing it should feel immediate,
      so the scale uses the short press duration while only the shadow eases. */
   transition:box-shadow .16s var(--mr-ease,ease),transform .12s var(--mr-ease,ease)}
+/* At high heat the knob itself becomes part of the glow — a bright white ball
+   with a coloured corona, so the pulse rings appear to come FROM something
+   rather than from empty space. --knob-heat is 0 below the middle rung, which
+   leaves the plain white knob untouched at the calm end. */
+.mr-rail.hot .knob{background:#fff;
+  box-shadow:0 2px 6px rgba(0,0,0,.28),
+    0 0 calc(var(--knob-heat,0px) * 1.4) rgba(255,255,255,1),
+    0 0 calc(var(--knob-heat,0px) * 3) rgba(150,175,255,.9),
+    0 0 calc(var(--knob-heat,0px) * 5.5) rgba(110,135,255,.55)}
 .mr-rail:hover .knob{box-shadow:0 2px 6px rgba(0,0,0,.32)}
 .mr-rail.dragging .knob{transform:scale(1.06);box-shadow:0 2px 8px rgba(0,0,0,.35)}
 .mr-rail.dis{opacity:.55}
@@ -710,16 +798,21 @@ window.__ModuleLoader__.load({
          looks like: near sand is bigger, faster and wanders further; far sand
          is a faint hairline that barely moves. One band alone reads as a sheet
          sliding up — the earlier version's flaw. */
+      /* The rung, and how far up the ladder that is. Declared OUTSIDE the two
+         builders below because the energy layer needs the same number the grain
+         field uses — computing it twice invites the two halves of one effect to
+         disagree, which is the failure this whole change is fixing. */
+      const rung = stopAt(clampPct(knobPct));
+      /* How far up the ladder we are, 0..1. Everything below scales off this
+         ONE number so the layers cannot drift apart: a rung that doubles the
+         grain count must also be the rung that brightens them, or the field
+         gets busier without getting stronger — which is exactly how it read
+         before (more dots, same presence).
+         n <= 1 means the host gave us no ladder at all; then heat is 0 and the
+         field stays at its calmest setting rather than dividing by zero. */
+      const heat = n > 1 ? rung / (n - 1) : 0;
+
       const dust = (() => {
-        const rung = stopAt(clampPct(knobPct));
-        /* How far up the ladder we are, 0..1. Everything below scales off this
-           ONE number so the intensities cannot drift apart: a rung that doubles
-           the grain count must also be the rung that brightens them, or the
-           field gets busier without getting stronger — which is exactly how it
-           read before (more dots, same presence).
-           n <= 1 means the host gave us no ladder at all; then heat is 0 and the
-           field stays at its calmest setting rather than dividing by zero. */
-        const heat = n > 1 ? rung / (n - 1) : 0;
         /* Grain count climbs steeply — 8 at the floor, 32 at the ceiling. The
            old slope stopped at 26, which on a 5-stop ladder is only +4.5 grains
            per step: visible as a number, invisible as a feeling. */
@@ -787,9 +880,49 @@ window.__ModuleLoader__.load({
             /* Per-grain bloom, driven the same way. A box-shadow on ~30 tiny
                spans is cheap; at the floor it is 0 so nothing glows at all. */
             glow: (heat * (2.2 + f4 * 2.8)).toFixed(2),
+            /* HOW each grain carries its light. Below the halfway mark a grain
+               is a lit dot; above it, a core with a comet tail. Switching the
+               SHAPE (not just the size) is what makes the top read as a
+               different phenomenon rather than a denser one — the eye resolves
+               "more dots" and "burning" as two separate things. */
+            tail: heat > 0.5 ? (2 + f1 * 5) * heat : 0,
+            /* A few grains are promoted to spark cores: bigger, whiter, with a
+               ring. Kept sparse (roughly one in nine) because a field of cores
+               is a field of nothing — contrast needs a majority of quiet dots
+               underneath it. */
+            core: heat > 0.55 && f4 > 0.89 ? (heat - 0.55) / 0.45 : 0,
           });
         }
         return out;
+      })();
+
+      /* ── Energy layer ──────────────────────────────────────────────────────
+         Everything below is 0 at the floor, so the calm end of the ladder keeps
+         the exact look it had. They are separate DOM nodes rather than more
+         keyframes on the grains because they are different KINDS of motion:
+         grains flow along the bar, waves expand outward from the knob, and the
+         sweep travels the length of the fill. Mixing them into one element
+         would force one duration on all three.
+
+         heat drives every one of them from the single number computed above —
+         the field cannot get denser while the glow stays calm. */
+      const energy = (() => {
+        const hot = heat <= 0.35 ? 0 : (heat - 0.35) / 0.65; // 0 until mid-ladder
+        return {
+          hot,
+          /* Rings expand from the knob and fade. Size and opacity both scale
+             with heat; the count is fixed at 2 because overlapping rings read
+             as a strobe rather than as power. */
+          rings: hot <= 0 ? 0 : 2,
+          ringSize: (10 + hot * 26).toFixed(0),
+          ringDur: (1.9 - hot * 0.85).toFixed(2),
+          /* The sweep is a single band of light crossing the capsule. Its alpha
+             is what sells "energised" — a fast, dim sweep reads as a glitch. */
+          sweep: hot,
+          /* Outer bloom on the whole rail. Kept well under the ring intensity so
+             it reads as the bar being lit from within, not as a halo. */
+          halo: (hot * hot * 14).toFixed(1),
+        };
       })();
 
       return h('div', { className: 'mr-effort' },
@@ -797,7 +930,8 @@ window.__ModuleLoader__.load({
         h('div', {
           ref: railRef,
           className: 'mr-rail' + (disabled ? ' dis' : '') + (dragPct === null ? '' : ' dragging')
-            + (motion ? '' : ' still'),
+            + (motion ? '' : ' still') + (energy.hot > 0 ? ' hot' : ''),
+          style: { '--knob-heat': (energy.hot * 9).toFixed(1) + 'px' },
           role: 'slider',
           tabIndex: disabled ? -1 : 0,
           'aria-label': t('effort'),
@@ -813,20 +947,45 @@ window.__ModuleLoader__.load({
           onKeyDown,
         },
           h('div', { className: 'track' }),
-          h('div', { className: 'fill', style: { width: clampPct(knobPct) + '%' } },
+          h('div', { className: 'fill' + (energy.hot > 0 ? ' hot' : ''),
+              style: { width: clampPct(knobPct) + '%', '--halo': energy.halo } },
             /* Particles ride inside the fill and are clipped by its own rounded
                edge, so they need no per-particle bounds math. Count and alpha
                rise with the rung: the ladder should look busier the harder the
                model is asked to think. */
             dust.map((pt, i) => h('span', {
               key: 'p' + i,
-              className: 'p',
+              className: 'p' + (pt.core > 0 ? ' core' : ''),
               style: { left: pt.x + '%', top: pt.y + '%', width: pt.r + 'px',
                 height: pt.r + 'px', opacity: pt.o,
                 '--dur': pt.dur, '--delay': pt.delay, '--o-max': pt.o,
-                '--run': pt.run, '--bob': pt.bob, '--glow': pt.glow },
+                '--run': pt.run, '--bob': pt.bob, '--glow': pt.glow,
+                '--tail': pt.tail.toFixed(1) + 'px', '--core': pt.core.toFixed(2) },
             })),
+            /* The sweep travels the length of the capsule. Kept as its own
+               element inside .fill so the rounded clip trims it for free and it
+               cannot bleed past the leading edge. */
+            energy.hot > 0
+              ? h('span', { className: 'sweep', style: {
+                '--hot': energy.hot.toFixed(2),
+                '--sweep-dur': (2.4 - energy.hot * 1.0).toFixed(2) + 's',
+              } })
+              : null,
           ),
+          /* Rings expand from the knob, so they live on the rail (outside the
+             fill's overflow:hidden) and are centred on the knob's own position. */
+          energy.rings > 0
+            ? Array.from({ length: energy.rings }, (_, k) => h('span', {
+              key: 'r' + k, className: 'ring',
+              style: {
+                left: clampPct(knobPct) + '%',
+                '--ring-size': energy.ringSize + 'px',
+                '--ring-dur': energy.ringDur + 's',
+                '--ring-delay': (k * parseFloat(energy.ringDur) / energy.rings).toFixed(2) + 's',
+                '--hot': energy.hot.toFixed(2),
+              },
+            }))
+            : null,
           h('div', { className: 'knob', style: { left: clampPct(knobPct) + '%' } }),
         ),
         /* The current rung, printed once on the right. While dragging it

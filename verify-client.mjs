@@ -402,14 +402,25 @@ if (!railClasses.some(c => c === 'still')) {
 } else {
   throw new Error('rail rendered with .still by default — particles would start frozen');
 }
-const particles = classesOf(fillNode).filter(cl => cl === 'p');
+const isGrain = (cl) => typeof cl === 'string' && cl.split(/\s+/)[0] === 'p';
+/* Recursive on purpose. Once .fill gained a second child (the sweep), React
+   turned the children into a nested array — [[grains…], sweep] — and a flat
+   scan silently found nothing. Collecting by walking the tree means adding a
+   sibling next time cannot empty this list again. */
+const grainNodesIn = (node, acc = []) => {
+  if (Array.isArray(node)) { for (const n of node) grainNodesIn(n, acc); return acc; }
+  if (!node || typeof node !== 'object' || !node.props) return acc;
+  if (isGrain(node.props.className)) { acc.push(node); return acc; }
+  grainNodesIn(node.props.children, acc);
+  return acc;
+};
+const particles = classesOf(fillNode).filter(isGrain);
 if (particles.length < 1) {
   throw new Error('the particle field did not render inside the fill');
 }
 const styles = classesOf(fillNode);
 if (styles.length === 0) throw new Error('fill rendered with no children — particles are missing');
-for (const nd of (Array.isArray(fillNode.props.children) ? fillNode.props.children : [fillNode.props.children])) {
-  if (!nd || !nd.props || nd.props.className !== 'p') continue;
+for (const nd of grainNodesIn(fillNode.props.children)) {
   const st = nd.props.style || {};
   if (!(st.width && st.height && st.left !== undefined && st.top !== undefined)) {
     throw new Error('a particle is missing its geometry: ' + JSON.stringify(st));
@@ -446,8 +457,7 @@ for (const nd of (Array.isArray(fillNode.props.children) ? fillNode.props.childr
    carry at least two distinct depth bands. */
 const grainRuns = [];
 const grainSpeeds = [];
-for (const nd of (Array.isArray(fillNode.props.children) ? fillNode.props.children : [fillNode.props.children])) {
-  if (!nd || !nd.props || nd.props.className !== 'p') continue;
+for (const nd of grainNodesIn(fillNode.props.children)) {
   const st = nd.props.style || {};
   const run = parseFloat(String(st['--run'] || '0'));
   const dur = parseFloat(String(st['--dur'] || '0'));
@@ -501,10 +511,17 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
     throw new Error('could not locate the particle generator in client.js');
   }
   const dustBlock = src.slice(dustStart, dustEnd);
+  /* The generator reads `heat` from the component scope now (the energy layer
+     shares it), so this stub has to supply every name the block closes over.
+     The formula is duplicated on purpose: the assertion below re-derives the
+     curves, so if client.js ever changes the definition this test would still
+     run but would be measuring a number the UI does not use. */
   const makeDust = new Function(
     'rungIndex', 'n',
     'const clampPct = (v) => Math.max(0, Math.min(100, v));'
     + 'const knobPct = 100; const stopAt = () => rungIndex;'
+    + 'const rung = rungIndex;'
+    + 'const heat = n > 1 ? rung / (n - 1) : 0;'
     + dustBlock
     + 'return dust;',
   );
@@ -571,6 +588,79 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
   console.log('intensity = rises with the rung on count/size/alpha/glow/travel, tempo on --dur ('
     + first.count + '→' + last.count + ' grains, ' + first.size.toFixed(2) + '→'
     + last.size.toFixed(2) + 'px, ' + first.dur.toFixed(2) + '→' + last.dur.toFixed(2) + 's)');
+}
+
+/* ── The energy layer: the top of the ladder must FEEL different ──────────
+ * The complaint this answers was not "there are too few grains" but "the max
+ * setting has no punch". Density alone does not deliver punch — 32 dots are
+ * still dots. What changes the reading is a different KIND of thing appearing:
+ * a wavefront crossing the capsule, rings expanding from the knob, a handful of
+ * grains promoted to burning cores. Each is asserted present, and each must be
+ * ABSENT at the floor, because a calm bottom rung that glows is a broken gauge.
+ */
+{
+  /* Run the REAL energy block, do not restate its formula here. The first
+     version of this assertion re-derived hot/rings/halo inline, and a
+     deliberate mutation of client.js (hot forced to a constant 0.5) still
+     passed — a test that agrees with itself proves nothing. Slicing the block
+     out and calling it means the numbers come from the code the UI runs. */
+  const energyStart = src.indexOf('const energy = (() => {');
+  const energyEnd = src.indexOf('})();', energyStart) + 5;
+  if (energyStart < 0 || energyEnd < 5) {
+    throw new Error('could not locate the energy layer in client.js');
+  }
+  const energyBlock = src.slice(energyStart, energyEnd);
+  const energyAt = new Function('heat', 'n',
+    'const rung = 0; const stopAt = () => 0; const clampPct = (v) => v; const knobPct = 0;'
+    + energyBlock + 'return energy;');
+  const floor = energyAt(0, 5);
+  const ceiling = energyAt(1, 5);
+  /* halo arrives as a string (it is a CSS length, formatted in the block). */
+  const haloOf = (e) => parseFloat(e.halo);
+  if (floor.hot !== 0 || floor.rings !== 0 || haloOf(floor) !== 0) {
+    throw new Error('the energy layer is not inert at the floor: ' + JSON.stringify(floor)
+      + ' — the calm end of the ladder must render exactly what it did before');
+  }
+  if (!(ceiling.hot > 0.99 && ceiling.rings === 2 && haloOf(ceiling) > 8)) {
+    throw new Error('the energy layer does not fire at the ceiling: ' + JSON.stringify(ceiling));
+  }
+
+  /* The three pieces must exist as real nodes, not merely as numbers. */
+  const hotFill = findNode(openTree, nd => String(nd.props && nd.props.className || '').indexOf('fill') >= 0
+    && String(nd.props.className).indexOf('hot') >= 0);
+  if (!hotFill) {
+    throw new Error('no .fill.hot rendered at the top rung — the sweep and halo would never appear');
+  }
+  if (!/--halo/.test(JSON.stringify(hotFill.props.style || {}))) {
+    throw new Error('.fill.hot carries no --halo — the outer bloom would fall back to 0px');
+  }
+  const sweepNode = findNode(openTree, nd => String(nd.props && nd.props.className || '') === 'sweep');
+  if (!sweepNode) throw new Error('no .sweep node at the top rung — the wavefront is the punch');
+  const ringNodes = (function walk(n, acc = []) {
+    if (Array.isArray(n)) { for (const x of n) walk(x, acc); return acc; }
+    if (!n || typeof n !== 'object' || !n.props) return acc;
+    if (String(n.props.className || '') === 'ring') acc.push(n);
+    walk(n.props.children, acc);
+    return acc;
+  })(openTree.props.children);
+  if (ringNodes.length !== 2) {
+    throw new Error('expected two pulse rings at the top rung, found ' + ringNodes.length);
+  }
+
+  /* The grain SHAPE must change too, not just its size: above the halfway mark
+     a grain gains a comet tail and anything past 55% heat may become a core.
+     Both properties are per-grain and must be present (0 is valid, absent is
+     not) so the CSS can read them without a fallback that hides a regression. */
+  for (const nd of grainNodesIn(fillNode.props.children)) {
+    const st = nd.props.style || {};
+    if (st['--tail'] === undefined) {
+      throw new Error('a grain is missing --tail — the comet streak would never render');
+    }
+    if (st['--core'] === undefined) {
+      throw new Error('a grain is missing --core — spark cores would never render');
+    }
+  }
+  console.log('energy = inert at the floor, sweep + 2 rings + halo + comet tails at the ceiling');
 }
 
 /* Effort picks must be optimistic. Both surfaces had the same bug: setEfforts
