@@ -623,14 +623,14 @@ window.__ModuleLoader__.load({
    behind it. A single gradient reads as a white bar sliding past; the pair
    reads as something burning its way through — the core gives the edge, the
    bleed gives the heat. Both are ::before/::after so the sweep stays one node. */
-.mr-rail .fill.hot .sweep{position:absolute;top:-3px;bottom:-3px;left:-46%;width:44%;
+.mr-rail .fill.hot .sweep{position:absolute;top:-3px;bottom:-3px;left:-30%;width:22%;
   transform:skewX(-18deg);pointer-events:none;mix-blend-mode:screen;
   animation:mr-sweep var(--sweep-dur,1.8s) cubic-bezier(.4,0,.5,1) infinite}
 .mr-rail .fill.hot .sweep::before{content:'';position:absolute;inset:0;
-  background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,.35) 30%,
-    rgba(255,255,255,1) 50%,rgba(255,255,255,.35) 70%,transparent 100%)}
+  background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,.16) 30%,
+    rgba(255,255,255,.45) 50%,rgba(255,255,255,.16) 70%,transparent 100%)}
 .mr-rail .fill.hot .sweep::after{content:'';position:absolute;inset:-40% -30%;
-  background:radial-gradient(ellipse at center,rgba(190,210,255,.8),transparent 68%);
+  background:radial-gradient(ellipse at center,rgba(190,210,255,.3),transparent 68%);
   filter:blur(2px)}
 @keyframes mr-sweep{
   0%{left:-48%;opacity:0}

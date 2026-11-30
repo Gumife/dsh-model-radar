@@ -785,6 +785,28 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
       throw new Error('a grain is missing --core — spark cores would never render');
     }
   }
+  /* The sweep must stay a BAND, not a wash. Measured over 12 frames of the
+     top rung, the original 44%-wide sweep with a 1.0-alpha white centre and a
+     0.8-alpha blue-white bleed painted up to 29.8% of the filled area into
+     low-saturation fog — on the frames where it crossed the middle it read as
+     the bar being blanked out, not as light moving across it.
+     These two numbers are the guard against that coming back: the gradient's
+     peak alpha and the band width as a fraction of the fill. */
+  const sweepRule = src.slice(src.indexOf('.mr-rail .fill.hot .sweep{'));
+  const sweepWidth = /width:(\d+(?:\.\d+)?)%/.exec(sweepRule.slice(0, 200));
+  if (!sweepWidth || Number(sweepWidth[1]) > 30) {
+    throw new Error('the sweep band is ' + (sweepWidth ? sweepWidth[1] + '%' : 'unmeasurable')
+      + ' of the fill (must be <= 30%) — a wide sweep blanks the bar instead of glinting across it');
+  }
+  /* Accepts an integer alpha too (1, not only 0.x). Matching only the decimal
+     form made a regression to a fully opaque core report as "unmeasurable",
+     which fails for the wrong reason and hides what actually changed. */
+  const sweepPeak = /\(255,255,255,(\d*\.?\d+)\)\s*50%/.exec(sweepRule.slice(0, 900));
+  if (!sweepPeak || Number(sweepPeak[1]) > 0.6) {
+    throw new Error('the sweep centre alpha is ' + (sweepPeak ? sweepPeak[1] : 'unmeasurable')
+      + ' (must be <= 0.6) — a near-opaque white core fog-washes the fill under it');
+  }
+
   console.log('energy = inert at the floor, sweep + 2 rings + halo + comet tails at the ceiling');
 
   /* ── The Codex shell ──────────────────────────────────────────────────────
