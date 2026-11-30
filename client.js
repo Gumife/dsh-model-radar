@@ -378,7 +378,12 @@ window.__ModuleLoader__.load({
    below the threshold where the eye reads motion at all. Grains are now
    0.8-3.1px travelling 11-26px in 0.6-2.5s (4-40px/s), and the rung shortens
    --dur directly so the harder the model thinks the faster the sand runs. */
+/* --glow is per-grain and rises with the rung (0 at the floor). A shadow on a
+   handful of sub-4px spans costs nothing measurable, and at 0 the browser drops
+   it entirely — so the bottom rung is exactly as cheap as it was before. */
 .mr-rail .p{position:absolute;border-radius:50%;background:var(--mr-dot);
+  box-shadow:0 0 var(--glow,0px) rgba(255,255,255,.95),
+             0 0 calc(var(--glow,0px) * 2.4) rgba(190,200,255,.75);
   transform:translate(-50%,-50%);
   animation:mr-drift var(--dur,1.6s) linear infinite,
             mr-sway calc(var(--dur,1.6s) * 1.9) ease-in-out infinite alternate;
@@ -707,14 +712,33 @@ window.__ModuleLoader__.load({
          sliding up — the earlier version's flaw. */
       const dust = (() => {
         const rung = stopAt(clampPct(knobPct));
-        /* 8 grains at the bottom rung, 26 at the top: the ladder gets denser,
-           not just faster. n <= 1 means the host gave us no ladder at all, so
-           a small fixed field is all we should spend. */
-        const count = n <= 1 ? 8 : 8 + rung * 6;
+        /* How far up the ladder we are, 0..1. Everything below scales off this
+           ONE number so the intensities cannot drift apart: a rung that doubles
+           the grain count must also be the rung that brightens them, or the
+           field gets busier without getting stronger — which is exactly how it
+           read before (more dots, same presence).
+           n <= 1 means the host gave us no ladder at all; then heat is 0 and the
+           field stays at its calmest setting rather than dividing by zero. */
+        const heat = n > 1 ? rung / (n - 1) : 0;
+        /* Grain count climbs steeply — 8 at the floor, 32 at the ceiling. The
+           old slope stopped at 26, which on a 5-stop ladder is only +4.5 grains
+           per step: visible as a number, invisible as a feeling. */
+        const count = n <= 1 ? 8 : 8 + Math.round(heat * 24);
         /* Band table: r = radius px, run = travel px (rightward, along the
            fill), bob = half-height px off the centreline, o = peak alpha,
            dur = seconds per traverse. baseDur shrinks with the rung so the
            whole field speeds up together. */
+        /* Bands are the calm baseline; heat multiplies three of their four
+           numbers. Size and brightness gain the most (+70% / +55% at the top)
+           because those are what the eye reads as "強度"; travel gains least
+           (+38%) because an 18px capsule cannot hold a much longer stroke
+           before grains start leaving one edge as they arrive at the other.
+           Only the count is additive — everything else is multiplicative, so
+           the bottom rung still looks like the bottom rung. */
+        const sizeGain = 1 + heat * 0.7;
+        const glowGain = 1 + heat * 0.55;
+        const runGain = 1 + heat * 0.38;
+        const bobGain = 1 + heat * 0.45;
         const bands = [
           { r: [1.9, 3.1], run: 26, bob: 4.0, o: [0.62, 0.9], dur: [1.15, 1.75] },
           { r: [1.2, 2.0], run: 17, bob: 2.6, o: [0.42, 0.68], dur: [1.35, 2.10] },
@@ -740,7 +764,11 @@ window.__ModuleLoader__.load({
              the top, so the top rung runs visibly faster and not merely denser.
              Delays are negative so the field is already mid-flight on mount
              instead of all grains starting together. */
-          const speed = 1 - rung * 0.095;
+          /* Tempo: 1.0x at the floor down to 0.55x at the ceiling. The old
+             slope bottomed out at 0.62x over five stops, which is under one
+             second of difference across the whole ladder — present in the
+             style attribute, absent to the eye. */
+          const speed = 1 - heat * 0.45;
           const dur = mix(band.dur, f3) * speed;
           out.push({
             /* x starts in the left 85% so a grain has the whole capsule still
@@ -748,12 +776,17 @@ window.__ModuleLoader__.load({
                the motion is horizontal now and nothing has to climb. */
             x: 3 + f1 * 82,
             y: 22 + f2 * 56,
-            r: mix(band.r, f2),
-            o: mix(band.o, f1),
+            r: mix(band.r, f2) * sizeGain,
+            /* Alpha is capped at 1: past that the browser clamps silently and
+               the top two rungs would read identical again. */
+            o: Math.min(1, mix(band.o, f1) * glowGain),
             dur: dur.toFixed(2) + 's',
             delay: (-f3 * dur * 1.7).toFixed(2) + 's',
-            run: band.run + 'px',
-            bob: band.bob.toFixed(1) + 'px',
+            run: Math.round(band.run * runGain) + 'px',
+            bob: (band.bob * bobGain).toFixed(1) + 'px',
+            /* Per-grain bloom, driven the same way. A box-shadow on ~30 tiny
+               spans is cheap; at the floor it is 0 so nothing glows at all. */
+            glow: (heat * (2.2 + f4 * 2.8)).toFixed(2),
           });
         }
         return out;
@@ -791,7 +824,7 @@ window.__ModuleLoader__.load({
               style: { left: pt.x + '%', top: pt.y + '%', width: pt.r + 'px',
                 height: pt.r + 'px', opacity: pt.o,
                 '--dur': pt.dur, '--delay': pt.delay, '--o-max': pt.o,
-                '--run': pt.run, '--bob': pt.bob },
+                '--run': pt.run, '--bob': pt.bob, '--glow': pt.glow },
             })),
           ),
           h('div', { className: 'knob', style: { left: clampPct(knobPct) + '%' } }),

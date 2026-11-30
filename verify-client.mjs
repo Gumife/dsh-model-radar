@@ -429,6 +429,12 @@ for (const nd of (Array.isArray(fillNode.props.children) ? fillNode.props.childr
   if (!/^\d+(\.\d+)?px$/.test(String(st['--bob'] || ''))) {
     throw new Error('particle is missing a per-grain --bob: ' + st['--bob']);
   }
+  /* --glow must be present on every grain even when it is 0. The bottom rung
+     legitimately has none, and a rule that skipped the property there would
+     make the top rungs silently inherit whatever the CSS default was. */
+  if (!(String(st['--glow'] || '').match(/^\d+(\.\d+)?$/))) {
+    throw new Error('particle is missing its --glow (0 is valid, absent is not): ' + st['--glow']);
+  }
 }
 
 /* The first cut of the field failed on measurable grounds, not taste: 1-2px
@@ -474,6 +480,99 @@ if (/@keyframes mr-drift\{[\s\S]*?100%\{transform:translate\(calc\(-50% - var\(-
 if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\n\s*/g, ''))) {
   throw new Error('the bob track must be vertical now that travel is horizontal');
 }
+/* Intensity must actually RISE with the rung — the user's complaint was not
+   "there are too few particles" but "the top does not feel stronger than the
+   bottom". Counting grains alone does not deliver that: the field can get
+   busier while every grain stays the same size, brightness and speed, which is
+   exactly how it read before this change (count moved 8→26, everything else
+   was pinned). So the contract is a MONOTONE PROPERTY on five axes, checked by
+   re-running the real generator at every rung rather than by grepping the
+   constants: a test that reads "8 + rung * 24" out of the source would pass
+   even if the multiplication were then ignored two lines later.
+
+   Grains are additive and the bands are multiplicative, so each axis must be
+   non-decreasing; speed is the one axis that must go DOWN (a shorter --dur is
+   faster). Nothing is asserted about absolute values — the taste knob stays
+   editable — only about the direction. */
+{
+  const dustStart = src.indexOf('const dust = (() => {');
+  const dustEnd = src.indexOf('})();', dustStart) + 5;
+  if (dustStart < 0 || dustEnd < 5) {
+    throw new Error('could not locate the particle generator in client.js');
+  }
+  const dustBlock = src.slice(dustStart, dustEnd);
+  const makeDust = new Function(
+    'rungIndex', 'n',
+    'const clampPct = (v) => Math.max(0, Math.min(100, v));'
+    + 'const knobPct = 100; const stopAt = () => rungIndex;'
+    + dustBlock
+    + 'return dust;',
+  );
+
+  const STOPS = 5;
+  const series = [];
+  for (let rung = 0; rung < STOPS; rung += 1) {
+    const grains = makeDust(rung, STOPS);
+    if (!Array.isArray(grains) || grains.length === 0) {
+      throw new Error('the generator produced no grains at rung ' + rung);
+    }
+    const avg = (pick) => grains.reduce((sum, g) => sum + pick(g), 0) / grains.length;
+    series.push({
+      rung,
+      count: grains.length,
+      size: avg(g => g.r),
+      alpha: avg(g => g.o),
+      glow: avg(g => parseFloat(g.glow)),
+      run: avg(g => parseFloat(g.run)),
+      dur: avg(g => parseFloat(g.dur)),
+    });
+  }
+
+  const rising = ['count', 'size', 'alpha', 'glow', 'run'];
+  for (const key of rising) {
+    for (let i = 1; i < series.length; i += 1) {
+      if (!(series[i][key] >= series[i - 1][key])) {
+        throw new Error('particle ' + key + ' does not rise with the rung: '
+          + series[i - 1][key].toFixed(2) + ' at rung ' + (i - 1) + ' → '
+          + series[i][key].toFixed(2) + ' at rung ' + i
+          + ' — the top of the ladder would not look stronger than the bottom');
+      }
+    }
+  }
+  for (let i = 1; i < series.length; i += 1) {
+    if (!(series[i].dur <= series[i - 1].dur)) {
+      throw new Error('particle --dur does not shorten with the rung ('
+        + series[i - 1].dur.toFixed(2) + 's → ' + series[i].dur.toFixed(2)
+        + 's) — a higher rung must run faster, not merely denser');
+    }
+  }
+
+  /* The ends must be far apart enough to READ as different, not merely ordered.
+     A ladder that goes 1.00 → 1.01 passes every monotone check above and is
+     still invisible; these floors are what "stronger" has to mean in numbers. */
+  const first = series[0];
+  const last = series[series.length - 1];
+  if (!(last.count >= first.count * 3)) {
+    throw new Error('grain count only grows ' + (last.count / first.count).toFixed(2)
+      + 'x across the ladder (needs >= 3x) — the field would not look denser at the top');
+  }
+  if (!(last.size >= first.size * 1.4)) {
+    throw new Error('grain size only grows ' + (last.size / first.size).toFixed(2)
+      + 'x across the ladder (needs >= 1.4x)');
+  }
+  if (!(last.glow > 0 && first.glow === 0)) {
+    throw new Error('glow must be absent at the floor and present at the ceiling — got '
+      + first.glow + ' → ' + last.glow);
+  }
+  if (!(first.dur / last.dur >= 1.5)) {
+    throw new Error('the top rung is only ' + (first.dur / last.dur).toFixed(2)
+      + 'x faster than the floor (needs >= 1.5x) — tempo would barely change');
+  }
+  console.log('intensity = rises with the rung on count/size/alpha/glow/travel, tempo on --dur ('
+    + first.count + '→' + last.count + ' grains, ' + first.size.toFixed(2) + '→'
+    + last.size.toFixed(2) + 'px, ' + first.dur.toFixed(2) + '→' + last.dur.toFixed(2) + 's)');
+}
+
 /* Effort picks must be optimistic. Both surfaces had the same bug: setEfforts
    ran only after `await api('select')` resolved, so the knob sat on the OLD
    rung for the whole host round trip. A slider that lags its own thumb reads as
