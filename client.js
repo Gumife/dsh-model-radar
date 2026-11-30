@@ -154,7 +154,8 @@ window.__ModuleLoader__.load({
   stroke-linecap:round;opacity:.9}
 .mr-pill .txt{flex:none;white-space:nowrap}
 .mr-pill .chev{flex:none;width:10px;height:10px;stroke:currentColor;fill:none;stroke-width:2;
-  color:var(--dsw-alias-label-caption,var(--dsw-alias-label-secondary));transition:transform .12s}
+  color:var(--dsw-alias-label-caption,var(--dsw-alias-label-secondary));
+  transition:transform var(--mr-release,280ms) var(--mr-spring,ease)}
 /* The press state is the cheapest honest feedback a control can give: it
    confirms the pointer landed on THIS control before anything async happens.
    Press is fast (90ms) and the release rides the spring, so a click feels
@@ -172,7 +173,8 @@ window.__ModuleLoader__.load({
 .mr-trigger[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-label-primary)}
 .mr-trigger .txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mr-trigger .chev{flex:none;width:10px;height:10px;stroke:currentColor;fill:none;stroke-width:2;
-  color:var(--dsw-alias-label-caption,var(--dsw-alias-label-secondary));transition:transform .12s}
+  color:var(--dsw-alias-label-caption,var(--dsw-alias-label-secondary));
+  transition:transform var(--mr-release,280ms) var(--mr-spring,ease)}
 .mr-trigger[aria-expanded="true"] .chev{transform:rotate(180deg)}
 
 /* Popover: flex column bounded by the space above the trigger (inline style).
@@ -215,7 +217,29 @@ window.__ModuleLoader__.load({
    shrink, the columns never overflow, and no scrollbar ever appears. */
 .mr-cols{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:196px minmax(0,1fr);
   overflow:hidden}
+/* A 9px scrollbar is the only cue that these columns continue, and on a short
+   window it is easy to miss entirely. The mask fades the last few pixels of
+   content into the surface at whichever end still has content, so "there is
+   more below" reads without a scroll. mask-image is used rather than an
+   overlaying gradient element because it needs no extra DOM and cannot block
+   pointer events on the rows underneath.
+   The fade is expressed on both ends and the browser simply has nothing to fade
+   at the end that is already scrolled to. */
 .mr-provs,.mr-models{min-height:0;overflow-y:auto;padding:2px;overscroll-behavior:contain}
+/* The fade is applied ONLY to the edges that still have content behind them,
+   and only when the column actually overflows. An unconditional mask dims the
+   first or last row of a two-item list — it would "hint at more" when there is
+   nothing more, which is a small lie the eye pays for on every open. The
+   classes are set from measured geometry in RadarPanel's scroll effect. */
+.mr-provs.fade-t,.mr-models.fade-t{
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 9px);
+  mask-image:linear-gradient(to bottom,transparent 0,#000 9px)}
+.mr-provs.fade-b,.mr-models.fade-b{
+  -webkit-mask-image:linear-gradient(to top,transparent 0,#000 12px);
+  mask-image:linear-gradient(to top,transparent 0,#000 12px)}
+.mr-provs.fade-t.fade-b,.mr-models.fade-t.fade-b{
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 9px,#000 calc(100% - 12px),transparent 100%);
+  mask-image:linear-gradient(to bottom,transparent 0,#000 9px,#000 calc(100% - 12px),transparent 100%)}
 .mr-provs{border-right:1px solid var(--dsw-alias-border-l1)}
 .mr-provs::-webkit-scrollbar,.mr-models::-webkit-scrollbar{width:9px}
 .mr-provs::-webkit-scrollbar-thumb,.mr-models::-webkit-scrollbar-thumb{
@@ -241,6 +265,14 @@ window.__ModuleLoader__.load({
   color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
 .mr-prov{font-size:13px;line-height:20px}
 .mr-prov:hover,.mr-prov.on,.mr-model:hover,.mr-model.hl{background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2))}
+/* These rows are buttons and were the only interactive elements in the panel
+   with NO focus style at all — a keyboard user tabbing through could not see
+   where they were. Hover already paints the row, so focus only has to add the
+   ring; using the same hover fill as well would make "focused" and "hovered"
+   indistinguishable, and on these lists the difference matters (arrow keys move
+   a DIFFERENT highlight, .hl, that is not the focus target). */
+.mr-prov:focus-visible,.mr-model:focus-visible{outline:none;
+  box-shadow:inset 0 0 0 var(--dsw-focus-ring-width,2px) var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4c6ef5))}
 .mr-prov.on{border-color:var(--dsw-alias-border-l2)}
 .mr-model.cur{border-color:var(--dsw-alias-brand-primary)}
 .mr-model.hl{border-color:var(--dsw-alias-border-l2)}
@@ -302,7 +334,7 @@ window.__ModuleLoader__.load({
   font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-align:center}
 .mr-motion:hover{color:var(--dsw-alias-label-primary)}
 .mr-motion:focus-visible{outline:none;
-  box-shadow:0 0 0 var(--dsw-focus-ring-width,2px) var(--dsw-focus-ring-color,#5b6cf9)}
+  box-shadow:0 0 0 var(--dsw-focus-ring-width,2px) var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4c6ef5))}
 .mr-motion.still{opacity:.55}
 
 /* 22px rail: the capsule itself is 18px, and the 2px top/bottom slack is pure
@@ -329,7 +361,7 @@ window.__ModuleLoader__.load({
 .mr-rail .fill{position:absolute;left:0;top:2px;height:18px;border-radius:999px;
   overflow:hidden;pointer-events:none;
   background:linear-gradient(90deg,var(--mr-a),var(--mr-b));
-  transition:width .16s cubic-bezier(.4,0,.2,1)}
+  transition:width .18s var(--mr-ease,cubic-bezier(.16,1,.3,1))}
 /* While dragging the fill must track the pointer exactly; an easing curve here
    would make the capsule lag the knob and look broken. */
 .mr-rail.dragging .fill{transition:none}
@@ -383,7 +415,9 @@ window.__ModuleLoader__.load({
 .mr-rail .knob{position:absolute;top:0;width:22px;height:22px;margin-left:-11px;
   border-radius:50%;background:#fff;pointer-events:none;
   box-shadow:0 1px 3px rgba(0,0,0,.28);
-  transition:box-shadow .14s ease,transform .14s ease}
+  /* The knob answers the pointer directly — grabbing it should feel immediate,
+     so the scale uses the short press duration while only the shadow eases. */
+  transition:box-shadow .16s var(--mr-ease,ease),transform .12s var(--mr-ease,ease)}
 .mr-rail:hover .knob{box-shadow:0 2px 6px rgba(0,0,0,.32)}
 .mr-rail.dragging .knob{transform:scale(1.06);box-shadow:0 2px 8px rgba(0,0,0,.35)}
 .mr-rail.dis{opacity:.55}
@@ -510,6 +544,8 @@ window.__ModuleLoader__.load({
   color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer}
 .mr-refresh:hover:not(:disabled){color:var(--dsw-alias-label-primary);
   background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2))}
+.mr-refresh:focus-visible{outline:none;
+  box-shadow:0 0 0 var(--dsw-focus-ring-width,2px) var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4c6ef5))}
 .mr-refresh:disabled{opacity:.55;cursor:default}
 .mr-refresh{transition:background .18s var(--mr-ease),color .18s var(--mr-ease),
   scale var(--mr-release) var(--mr-spring)}
@@ -1486,6 +1522,30 @@ window.__ModuleLoader__.load({
       const [hl, setHl] = React.useState(0);
       const inputRef = React.useRef(null);
       const listRef = React.useRef(null);
+      const provColRef = React.useRef(null);
+
+      /*
+       * Edge fades, driven by measurement rather than by a blanket mask.
+       *
+       * A mask that always fades both ends lies twice on a short list: it dims
+       * the only row while hinting at content that does not exist. So each
+       * column states its own overflow — fade-t only when there are pixels
+       * hidden ABOVE, fade-b only when some are hidden BELOW — and a column
+       * that fits gets neither class and renders crisp.
+       *
+       * Runs on every render (cheap: two reads of three numbers) because the
+       * lists change on search, on provider switch and on a catalog refresh,
+       * and a scroll listener alone would miss all three.
+       */
+      const syncEdges = React.useCallback(() => {
+        for (const el of [provColRef.current, listRef.current]) {
+          if (!el) continue;
+          const top = el.scrollTop > 1;
+          const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+          el.classList.toggle('fade-t', top);
+          el.classList.toggle('fade-b', bottom);
+        }
+      });
 
       React.useEffect(() => { const el = inputRef.current; if (el) el.focus(); }, []);
 
@@ -1514,6 +1574,12 @@ window.__ModuleLoader__.load({
 
       /* Reset the keyboard highlight whenever the visible model list changes. */
       React.useEffect(() => { setHl(models.length > 0 ? 0 : -1); }, [shownKey, q]);
+
+      /* Re-measure the edges after anything that changes either column's
+         content: a search narrows both lists, a provider switch refills the
+         model column. onScroll alone would leave a stale fade on whichever
+         column just became short. */
+      React.useEffect(() => { syncEdges(); }, [shownKey, q, providers.length, models.length, syncEdges]);
 
       /*
        * Keep the highlighted row visible inside the scrolling column — and
@@ -1586,7 +1652,7 @@ window.__ModuleLoader__.load({
           )),
         ),
         h('div', { className: 'mr-cols' },
-          h('div', { className: 'mr-provs' },
+          h('div', { className: 'mr-provs', ref: provColRef, onScroll: syncEdges },
             !q && recent.length > 0 ? h(React.Fragment, null,
               h('div', { className: 'mr-sec' }, t('recent')),
               recent.slice(0, 3).map(r => {
@@ -1623,7 +1689,7 @@ window.__ModuleLoader__.load({
                     String(p.models.length)));
               }),
           ),
-          h('div', { className: 'mr-models', ref: listRef },
+          h('div', { className: 'mr-models', ref: listRef, onScroll: syncEdges },
             !shown
               ? h('div', { className: 'mr-empty' }, t('pickProvider'))
               : h(React.Fragment, null,
