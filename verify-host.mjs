@@ -16,7 +16,8 @@
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as plugin from './index.js';
 
 let failures = 0;
@@ -286,9 +287,27 @@ ok('refresh without a registered script fails with a hint', noScript.body.ok ===
 /* A stub writer script stands in for report.mjs: it rewrites the snapshot the
    same way, proving the spawn + invalidate path without touching upstream. */
 const stubScript = join(scratch, 'fake-report.mjs');
+/* The stub enforces the REAL argument contract instead of merely recording
+   what it was handed. That distinction is the whole point of this change: a
+   stub that only greps for --host proves the caller passes it, and says nothing
+   about whether the callee accepts it. The actual report.mjs rejects unknown
+   flags with exit 2, so when its --host branch was lost during a restore every
+   refresh from the panel failed while every manual test without --host passed —
+   and this suite stayed green throughout, because the stub accepted anything.
+
+   So the stub now mirrors the real parser: it only tolerates the flags
+   report.mjs really supports, and exits 2 on anything else. The rebuild test
+   below therefore fails the moment the caller and the callee disagree again. */
 await writeFile(stubScript, [
   'import { appendFile, writeFile } from "node:fs/promises";',
   'import { dirname, join } from "node:path";',
+  'const KNOWN = ["--json", "--all", "--window-days=", "--out=", "--snapshot=", "--host="];',
+  'for (const a of process.argv.slice(2)) {',
+  '  if (!KNOWN.some((k) => a === k || a.startsWith(k))) {',
+  '    console.error("未知参数：" + a);',
+  '    process.exit(2);',
+  '  }',
+  '}',
   'const arg = process.argv.find(a => a.startsWith("--snapshot="));',
   'const snap = arg.slice(11);',
   'const host = process.argv.find(a => a.startsWith("--host="));',
@@ -418,6 +437,43 @@ ok('diary: the handled line names the command', handledEntry.command === 'credit
    where they started. */
 ok('diary: the handled line carries a reason', typeof handledEntry.message === 'string' && handledEntry.message.length > 0,
   String(handledEntry.message));
+
+/* ── The callee's real argument parser ────────────────────────────────────
+   The stub above proves the caller and one contract-shaped fake agree. It cannot
+   prove the SHIPPED report.mjs agrees, and that is precisely where this feature
+   broke: the script lost its `--host=` branch while the caller kept sending it,
+   so every refresh from the panel exited 2 with "未知参数" and the snapshot
+   silently froze for hours. The stub stayed green the whole time because it was
+   written to accept whatever arrived.
+
+   This case reads the real script and asserts, from its source, that every flag
+   the caller can emit is one the parser handles. Source-level rather than
+   executing it: running report.mjs reaches upstream and bills real accounts, so
+   a test suite must never do that. Skipped when the sibling directory is not
+   present (the plugin can be installed without the report script). */
+const reportScript = join(dirname(fileURLToPath(import.meta.url)), '..', 'credits-expiry-report', 'report.mjs');
+let reportSource = null;
+try { reportSource = await readFile(reportScript, 'utf8'); } catch { /* not installed */ }
+if (reportSource !== null) {
+  const parsed = (reportSource.match(/options\.\w+ = /g) || []);
+  for (const flag of ['--snapshot=', '--host=']) {
+    ok('report.mjs accepts ' + flag,
+      reportSource.includes('arg.startsWith("' + flag + '")'),
+      'the caller emits it, so a parser without a branch for it exits 2 on every refresh');
+  }
+  /* And the reverse: anything the parser rejects must not be emitted by us. The
+     caller's own arg list is the authority for what it sends. */
+  const callerArgs = (await readFile(fileURLToPath(import.meta.url), 'utf8'))
+    .match(/args\.push\('(--[\w-]+=?)'/g) || [];
+  for (const raw of callerArgs) {
+    const flag = raw.replace(/args\.push\('|'/g, '');
+    ok('caller flag ' + flag + ' is known to report.mjs',
+      reportSource.includes('"' + flag + '"'),
+      'this flag would be rejected as 未知参数');
+  }
+} else {
+  ok('report.mjs contract check', true, 'skipped: credits-expiry-report not installed beside the plugin');
+}
 
 await rm(logDirProbe, { recursive: true, force: true });
 
