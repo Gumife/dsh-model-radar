@@ -590,6 +590,99 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
     + last.size.toFixed(2) + 'px, ' + first.dur.toFixed(2) + '→' + last.dur.toFixed(2) + 's)');
 }
 
+/* ── Spring physics: the knob must arrive, not oscillate ──────────────────
+ * Critical damping is the whole point of replacing the CSS transition, and it
+ * has one testable property: the position never crosses its target. A
+ * cubic-bezier reverses from a standstill, so on a mid-flight reversal it
+ * overshoots; a spring carries velocity and turns around. Both claims are
+ * checked numerically here, frame by frame, with no clock and no browser.
+ */
+{
+  const springStart = src.indexOf('    function stepSpring(');
+  const springEnd = src.indexOf('    /**\n     * Reasoning ladder', springStart);
+  if (springStart < 0 || springEnd < 0) {
+    throw new Error('could not locate stepSpring/squashAt in client.js');
+  }
+  const mod = new Function(src.slice(springStart, springEnd)
+    + '\nreturn { stepSpring, squashAt };')();
+
+  const run = (target, rate, frames) => {
+    let st = { p: 0, v: 0 };
+    const trace = [];
+    let settledFrame = -1;
+    for (let i = 0; i < frames; i += 1) {
+      st = mod.stepSpring(st, target, 1 / 60, rate);
+      trace.push(st.p);
+      if (st.settled && settledFrame < 0) settledFrame = i;
+    }
+    return { trace, settledFrame, final: st.p };
+  };
+
+  const RATE = 22;
+  const up = run(100, RATE, 240);
+  const peak = Math.max.apply(null, up.trace);
+  if (peak > 100.0001) {
+    throw new Error('the knob overshoots its stop by ' + (peak - 100).toFixed(3)
+      + ' — that is a spring bouncing around a rung it is supposed to land on');
+  }
+  if (!(up.settledFrame > 0 && up.settledFrame < 90)) {
+    throw new Error('the knob took ' + up.settledFrame + ' frames to settle; '
+      + 'under 1.5s is the point, and 0 means it never moved');
+  }
+  if (Math.abs(up.final - 100) > 1e-9) {
+    throw new Error('the knob did not land exactly on its stop: ' + up.final);
+  }
+
+  /* Monotone on the way up: any reversal here would be a wobble. */
+  for (let i = 1; i < up.trace.length; i += 1) {
+    if (up.trace[i] < up.trace[i - 1] - 1e-9) {
+      throw new Error('the knob moved backwards while approaching its stop at frame ' + i);
+    }
+  }
+
+  /* Mid-flight reversal — the case CSS cannot do without overshoot. Climb for a
+     few frames, then retarget to 0; the result must not dip below 0. */
+  let st = { p: 0, v: 0 };
+  for (let i = 0; i < 8; i += 1) st = mod.stepSpring(st, 100, 1 / 60, RATE);
+  const hadVelocity = Math.abs(st.v) > 1;
+  let lowest = Infinity;
+  for (let i = 0; i < 200; i += 1) {
+    st = mod.stepSpring(st, 0, 1 / 60, RATE);
+    lowest = Math.min(lowest, st.p);
+  }
+  if (!hadVelocity) {
+    throw new Error('the reversal fixture never built up velocity — the test would prove nothing');
+  }
+  if (lowest < -0.001) {
+    throw new Error('a mid-flight reversal undershoots to ' + lowest.toFixed(4)
+      + ' — the knob would visibly leave the rung it was sent to');
+  }
+
+  /* Squash: 1 at rest, actually deflects on impact, and returns to 1. */
+  if (mod.squashAt(0, 0.12) !== 1) {
+    throw new Error('squash is not neutral at t=0 — the knob would pop on mount');
+  }
+  let minS = 1;
+  let maxS = 1;
+  for (let ms = 0; ms < 900; ms += 8) {
+    const s = mod.squashAt(ms / 1000, 0.12);
+    minS = Math.min(minS, s);
+    maxS = Math.max(maxS, s);
+  }
+  if (!(maxS - minS > 0.08)) {
+    throw new Error('land squash only deflects ' + (maxS - minS).toFixed(3)
+      + ' — it would be invisible');
+  }
+  if (Math.abs(mod.squashAt(1.5, 0.12) - 1) > 1e-6) {
+    throw new Error('land squash never returns to 1 — the knob would stay deformed');
+  }
+  if (mod.squashAt(0.2, 0) !== 1) {
+    throw new Error('squash ignores a zero amplitude — the motion-off path would still deform');
+  }
+  console.log('spring = no overshoot, settles in ' + up.settledFrame
+    + ' frames, survives a reversal, squash returns to rest');
+}
+
 /* ── The energy layer: the top of the ladder must FEEL different ──────────
  * The complaint this answers was not "there are too few grains" but "the max
  * setting has no punch". Density alone does not deliver punch — 32 dots are

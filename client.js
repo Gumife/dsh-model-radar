@@ -677,6 +677,65 @@ window.__ModuleLoader__.load({
       return id;
     }
 
+    /*
+     * ── Spring physics for the effort knob ─────────────────────────────────
+     *
+     * Borrowed from dsh-claude-slider, which drives its thumb by integrating a
+     * damped oscillator every frame instead of handing the job to a CSS
+     * transition. The reason is not that CSS is slow — it is that a
+     * cubic-bezier has NO MEMORY: it restarts from zero velocity, so reversing
+     * mid-flight (click a higher rung, then immediately a lower one) always
+     * overshoots past the new target before coming back. A spring carries the
+     * velocity it already had, so a reversal decelerates through zero and turns
+     * around, which is what a physical control does.
+     *
+     * These two functions are PURE and take dt explicitly, so the motion can be
+     * asserted in tests without a clock, a browser, or a single rendered frame.
+     * Critical damping (ζ = 1) is used rather than the under-damped variant the
+     * plugin uses for its liquid mercury: a knob must not oscillate around its
+     * own rest position, it must arrive and stop. The overshoot people read as
+     * "silky" comes from the squash below, not from wobbling the position.
+     *
+     * state = { p, v }; target in the same units as p; rate in 1/s.
+     */
+    /* 22/s puts the knob inside half a pixel of its stop in ~400ms. 16 measured
+       550ms, which reads as lag on a 330px track; much above ~26 the damping is
+       so strong that the reversal advantage below stops being visible and it
+       is indistinguishable from a plain ease-out. */
+    const SPRING_RATE = 22;
+
+    function stepSpring(state, target, dt, rate) {
+      const displacement = state.p - target;
+      /* Two independent exit criteria: far away, integrate; close and slow,
+         snap. Without the snap the knob creeps toward the stop forever and the
+         last tenth of a pixel renders as a permanently mid-animation element. */
+      if (Math.abs(displacement) < 8e-4 && Math.abs(state.v) < 8e-3) {
+        return { p: target, v: 0, settled: true };
+      }
+      const envelope = Math.exp(-rate * dt);
+      const phase = state.v + rate * displacement;
+      return {
+        p: target + envelope * (displacement + phase * dt),
+        v: envelope * (state.v - rate * phase * dt),
+        settled: false,
+      };
+    }
+
+    /*
+     * Land squash. A body with weight deforms on impact; the knob's job is the
+     * same. This is a decaying sine on SCALE only — never on position, because
+     * a position wobble would move the knob off the stop the user picked and
+     * make it look like a mis-click.
+     *
+     * Returns 1 at rest, so callers can multiply unconditionally.
+     */
+    function squashAt(elapsedSec, amplitude) {
+      if (!(elapsedSec >= 0) || amplitude <= 0) return 1;
+      const decay = Math.exp(-elapsedSec * 8.5);
+      if (decay * amplitude < 0.004) return 1;
+      return 1 + Math.sin(elapsedSec * 30) * amplitude * decay;
+    }
+
     /**
      * Reasoning ladder as one continuous rail.
      *
@@ -698,6 +757,15 @@ window.__ModuleLoader__.load({
       const draggingRef = React.useRef(false);
       const [dragPct, setDragPct] = React.useState(null);
       const [motion, setMotion] = React.useState(readMotion);
+      /* Physics state lives in refs, not React state: it changes every frame and
+         a 60Hz setState would re-render the whole rail (and all 32 grains) 60
+         times a second to move one 22px circle. The knob is written directly
+         through knobRef; React only owns the CSS-transition fallback path. */
+      const springRef = React.useRef({ p: 0, v: 0, ready: false });
+      const knobRef = React.useRef(null);
+      const squashRef = React.useRef({ at: -1, amp: 0 });
+      const rafRef = React.useRef(0);
+      const lastTsRef = React.useRef(0);
       const toggleMotion = () => {
         setMotion((was) => { writeMotion(!was); return !was; });
       };
@@ -787,6 +855,103 @@ window.__ModuleLoader__.load({
       };
       const at = Math.min(indexOfValue(), Math.max(0, n - 1));
       const curLabel = n > 0 ? effortLabel(t, list[at].id, list[at].name) : '';
+
+      /* ── The spring driver ────────────────────────────────────────────────
+         Runs only when ALL of these hold, and falls back to the CSS transition
+         otherwise. Every condition is a real environment, not a guess:
+           motion      the plugin's own switch (NOT prefers-reduced-motion —
+                       that reads a Windows-wide flag and would freeze this for
+                       users who never asked);
+           requestAnimationFrame exists  (absent under node, where the tests
+                       render this component);
+           knob element mounted, and a value to animate toward.
+         When the fallback is taken the knob keeps left:x% and the CSS
+         transition on .knob carries it, so the control is never worse than it
+         was before this feature existed. */
+      const springTarget = clampPct(pctOf(at));
+      React.useEffect(() => {
+        const knob = knobRef.current;
+        const canAnimate = motion && !disabled && knob
+          && typeof window !== 'undefined'
+          && typeof window.requestAnimationFrame === 'function';
+        if (!canAnimate) {
+          /* Hand the knob back to CSS: clear any inline transform the spring
+             left behind, or the frozen position would win over the new left%. */
+          if (knob && knob.style) { knob.style.transform = ''; knob.style.scale = ''; }
+          springRef.current = { p: springTarget, v: 0, ready: false };
+          return undefined;
+        }
+        if (!springRef.current.ready) {
+          /* First frame after mount or after a fallback: start AT the target
+             rather than springing in from zero — the knob was already there. */
+          springRef.current = { p: springTarget, v: 0, ready: true };
+        }
+        let cancelled = false;
+        const step = (ts) => {
+          if (cancelled) return;
+          const last = lastTsRef.current || ts;
+          /* Clamp dt: a background tab can hand back a multi-second gap, and
+             integrating across it makes the spring jump rather than settle. */
+          const dt = Math.min(0.05, Math.max(0.001, (ts - last) / 1000));
+          lastTsRef.current = ts;
+          const next = stepSpring(springRef.current, springTarget, dt, SPRING_RATE);
+          springRef.current = next;
+
+          const el = knobRef.current;
+          if (el && el.style) {
+            /* Offset from the resting spot, not an absolute position: left:%
+               stays authoritative (so the stop is still where CSS says it is)
+               and the spring only ever expresses the gap it still has to cover.
+               Absolute positioning here would fight the layout on every resize. */
+            const dx = next.p - springTarget;
+            el.style.transform = dx === 0 ? '' : 'translate3d(' + dx.toFixed(2) + 'px,0,0)';
+            /* Squash rides the same frame as the position, so the two can never
+               desync: it is a scale about the knob's own centre, and it starts
+               when the previous motion ends — i.e. on arrival, which is exactly
+               when a body with weight would deform. */
+            const sq = squashRef.current;
+            if (sq.amp > 0) {
+              if (sq.at < 0 && next.settled) { sq.at = ts; }
+              if (sq.at >= 0) {
+                const s = squashAt((ts - sq.at) / 1000, sq.amp);
+                el.style.scale = s === 1 ? '' : s.toFixed(3);
+                if (s === 1 && (ts - sq.at) > 900) { sq.at = -1; sq.amp = 0; }
+              }
+            }
+          }
+
+          /* Keep ticking while EITHER the position or the squash still has
+             something to do — stopping on settled alone would cut the squash
+             off one frame after it starts. */
+          const sqActive = squashRef.current.at >= 0;
+          if (!next.settled || sqActive) {
+            rafRef.current = window.requestAnimationFrame(step);
+          } else {
+            rafRef.current = 0;
+            lastTsRef.current = 0;
+            if (el && el.style) { el.style.transform = ''; el.style.scale = ''; }
+          }
+        };
+        rafRef.current = window.requestAnimationFrame(step);
+        return () => {
+          cancelled = true;
+          if (rafRef.current && typeof window.cancelAnimationFrame === 'function') {
+            window.cancelAnimationFrame(rafRef.current);
+          }
+          rafRef.current = 0;
+          lastTsRef.current = 0;
+        };
+      }, [springTarget, motion, disabled]);
+
+      /* Land squash is ARMED when the committed rung changes, then consumed by
+         the frame loop above (which is the only place that knows when the knob
+         actually arrived). Beyond the first render, so a panel opening does not
+         make the knob bounce on mount. */
+      const squashArmed = React.useRef(false);
+      React.useEffect(() => {
+        if (!squashArmed.current) { squashArmed.current = true; return; }
+        squashRef.current = { at: -1, amp: motion ? 0.12 : 0 };
+      }, [value]);
 
       /* Particle field. Deterministic hash rather than Math.random(): the same
          rung must produce the same constellation on every render, or the dust
@@ -930,7 +1095,12 @@ window.__ModuleLoader__.load({
         h('div', {
           ref: railRef,
           className: 'mr-rail' + (disabled ? ' dis' : '') + (dragPct === null ? '' : ' dragging')
-            + (motion ? '' : ' still') + (energy.hot > 0 ? ' hot' : ''),
+            + (motion ? '' : ' still') + (energy.hot > 0 ? ' hot' : '')
+            /* .spring disables the CSS transition on left. Both cannot own the
+               knob's horizontal position: the spring writes a transform offset
+               measured from the NEW stop, so a simultaneous left transition
+               would animate the stop itself and the two would fight. */
+            + (motion && !disabled ? ' spring' : ''),
           style: { '--knob-heat': (energy.hot * 9).toFixed(1) + 'px' },
           role: 'slider',
           tabIndex: disabled ? -1 : 0,
@@ -986,7 +1156,11 @@ window.__ModuleLoader__.load({
               },
             }))
             : null,
-          h('div', { className: 'knob', style: { left: clampPct(knobPct) + '%' } }),
+          /* ref: the spring writes transform/scale straight onto this node.
+             Both are additive to left:% (which still owns the stop), so the
+             knob can never end up parked somewhere the ladder does not have a
+             rung for. */
+          h('div', { ref: knobRef, className: 'knob', style: { left: clampPct(knobPct) + '%' } }),
         ),
         /* The current rung, printed once on the right. While dragging it
            previews the stop the knob would settle on, so the number under the
