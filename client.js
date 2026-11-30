@@ -392,6 +392,58 @@ window.__ModuleLoader__.load({
   background:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#d8862c) 18%, transparent)}
 .mr-prov .x.dead{background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#e5484d) 18%, transparent)}
 .mr-prov .x.quiet{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
+
+/* Credits hover card. The badge above is one token wide on purpose, but its
+   explanation used to live in a native title tooltip, which cannot be laid out
+   at all: the browser wrapped it at its own whim and stacked "300 分将在 3 天内
+   陆续过期，最早 11-13 09:02（剩 17 小时）到期 100 分" with the per-account line
+   directly under it, so the window total and the first drop read as one run-on
+   sentence with no column to compare them in.
+   This is a real card instead, and it answers a different question: not "how
+   much in total" but "which day does it leave, and how much goes". One block
+   per account, one row per instant, time on the left, amount on the right, on
+   tabular numerals so the amounts line up in a column the eye can scan.
+   pointer-events is auto because the list scrolls when an account has more
+   batches than the card can hold; the badge delays its close so the pointer
+   can travel here without the card vanishing mid-journey. */
+.mr-cred{position:fixed;z-index:1200;width:268px;max-width:calc(100vw - 16px);
+  display:flex;flex-direction:column;gap:8px;padding:10px 11px;border:0;
+  border-radius:var(--dsw-radius-md);pointer-events:auto;
+  background:var(--dsw-specific-menu,var(--dsw-alias-bg-overlay));
+  -webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);
+  --dsw-elevation-stroke-color:var(--dsw-alias-border-l1);
+  box-shadow:var(--dsw-elevation-prominent);
+  color:var(--dsw-alias-label-primary);font-size:12px;line-height:17px}
+.mr-cred-hd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;
+  font-size:11px;line-height:15px;letter-spacing:.04em;
+  color:var(--dsw-alias-label-secondary)}
+.mr-cred-hd .n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The scroll box. It shrinks (flex:0 1 auto) rather than pushing the card past
+   the viewport: the card is already clamped by max-height at the anchor, and a
+   list that overflowed anyway would hide its own last rows. */
+.mr-cred-list{display:flex;flex-direction:column;gap:9px;min-height:0;
+  flex:0 1 auto;overflow-y:auto;overscroll-behavior:contain;
+  scrollbar-width:thin}
+/* One block per account, separated by a hairline: two accounts' figures must
+   never read as one account's, which is what the single run-on line did. */
+.mr-cred-acct{display:flex;flex-direction:column;gap:3px}
+.mr-cred-acct + .mr-cred-acct{padding-top:9px;
+  border-top:1px solid var(--dsw-alias-border-l1)}
+.mr-cred-acct .n{font-size:11.5px;line-height:15px;font-weight:600;margin-bottom:1px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Time left, amount right. The time is the key, so it stays secondary and
+   tabular; the amount is what the eye is looking for, so it is the bold one. */
+.mr-cred-row{display:flex;align-items:baseline;gap:10px;justify-content:space-between}
+.mr-cred-row .t{min-width:0;color:var(--dsw-alias-label-secondary);
+  font-variant-numeric:tabular-nums;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.mr-cred-row .t .r{opacity:.72;margin-left:5px}
+.mr-cred-row .a{flex:none;font-weight:600;font-variant-numeric:tabular-nums;
+  color:var(--dsw-alias-state-warn-primary,#d8862c)}
+.mr-cred-row.over .a{color:var(--dsw-alias-state-error-primary,#e5484d)}
+.mr-cred-more,.mr-cred-note{font-size:11px;line-height:15px;
+  color:var(--dsw-alias-label-secondary)}
+.mr-cred-more{padding-top:1px}
 /* Footer slot for the snapshot age + the one button allowed to reach upstream.
    flex:0 1 auto — it takes only what its short label needs so the model meta
    on the left keeps priority, and shrinks (with the ellipsis below) if the row
@@ -743,7 +795,7 @@ window.__ModuleLoader__.load({
      * 15-day file written before that default changed, and a figure the panel
      * is not supposed to talk about must not leak into the badge.
      */
-    const DISPLAY_WINDOW_DAYS = 3;
+    const DISPLAY_WINDOW_DAYS = 2;
 
     /** Compact credit figure: whole numbers above 100, one decimal below. */
     function creditNum(value) {
@@ -774,6 +826,24 @@ window.__ModuleLoader__.load({
       return String(Math.max(0, Math.floor((diff + 60000) / DAY_MS)));
     }
 
+    /*
+     * The badge's time token: "2d" while days remain, "16h" once the nearest
+     * drop is inside the last day.
+     *
+     * Floor-to-days is right for a countdown but wrong for the final day: a
+     * drop 16 hours away floored to "0d", which reads as "already gone" — the
+     * opposite of what a warning must say. Hours are floored for the same
+     * reason days are: never claim more time than is left.
+     */
+    function untilToken(ms, now) {
+      const diff = ms - now;
+      if (!Number.isFinite(diff)) return '';
+      if (diff + 60000 < DAY_MS) {
+        return Math.max(0, Math.floor((diff + 60000) / 3600000)) + 'h';
+      }
+      return daysUntil(ms, now) + 'd';
+    }
+
     /** Same instant as daysUntil, but spelled out: "1 天 4 小时", "6 小时". */
     function humanUntil(ms, now) {
       const diff = ms - now;
@@ -802,21 +872,50 @@ window.__ModuleLoader__.load({
       const cut = now + windowDays * DAY_MS;
       let soon = 0;
       let nearest = null;
+      /* Did ANY row give us a number to stand on? A provider whose every row is
+         detail-less has nothing to add up, and the caller must keep using the
+         stored pair rather than report a confident zero. */
+      let answered = false;
+      /* Set when ANY row had to fall back to its stored expiringSoon. That
+         number was summed by whatever window the SCRIPT used, so it cannot be
+         captioned with this panel's window — see creditsView's title. */
+      let fromStored = false;
       for (const row of rows) {
-        /* An account with no packages[] could be "no packages" or "upstream
-           gave no detail"; those are different facts and this function cannot
-           tell them apart, so it declines to answer. */
-        if (!Array.isArray(row?.packages) || row.packages.length === 0) return null;
-        for (const pkg of row.packages) {
-          const at = pkg?.expiresAtMs;
-          const remain = Number(pkg?.remain);
-          if (!Number.isFinite(at) || at <= now || at > cut) continue;
-          if (!Number.isFinite(remain) || remain <= 0) continue;
-          soon += remain;
-          if (nearest === null || at < nearest) nearest = at;
+        if (!row || typeof row !== 'object') continue;
+        const batches = expiringBatches(row, now, windowDays);
+        if (batches === null) {
+          /* No package detail for THIS account. Falling back per account rather
+             than per provider is the whole point: the real WorkBuddy snapshot
+             holds one account with three dated batches and one with an empty
+             packages[], and a provider-wide fallback let the empty one veto the
+             enumeration — the badge then quoted the stored 3-day total (300)
+             while the card listed the 2-day batches (200), so the two halves of
+             the same popover disagreed about the same balance. A row that knows
+             its own total still contributes it; a row that knows nothing (no
+             stored figure either) contributes nothing. */
+          const stored = Number(row.expiringSoon) || 0;
+          if (stored > 0) {
+            soon += stored;
+            answered = true;
+            fromStored = true;
+            const near = Number(row.nearestExpiryMs);
+            if (Number.isFinite(near) && near > now && near <= cut
+              && (nearest === null || near < nearest)) nearest = near;
+          }
+          continue;
+        }
+        /* Detail present is an answer even when the window is empty: it means
+           "nothing drops here", which is a fact and not a missing number. */
+        answered = true;
+        for (const b of batches) {
+          soon += b.amount;
+          if (nearest === null || b.atMs < nearest) nearest = b.atMs;
         }
       }
-      return { soon, nearest };
+      /* The extra key appears only when it is true: every existing caller and
+         assertion reads {soon, nearest}, and a snapshot with full detail must
+         keep answering in exactly that shape. */
+      return answered ? { soon, nearest, ...(fromStored ? { fromStored: true } : {}) } : null;
     }
 
     /*
@@ -862,21 +961,40 @@ window.__ModuleLoader__.load({
     }
 
     /*
-     * The headline sentence. "1904 分将在 11-11 23:37 过期" was wrong on both
-     * counts: 1904 is the whole 15-day window total across 16 packages, and
-     * only 404 of it expired at that instant. Say the window total is spread
-     * out, then name the first drop and its own amount. When the snapshot has
-     * no package detail the amount at that instant is unknown, so the sentence
-     * drops the claim instead of guessing.
+     * The drop schedule, one row per instant a balance actually disappears.
+     *
+     * The panel used to lead with a single total ("604 分将在 3 天内陆续过期")
+     * and then name only the FIRST drop. A total is not actionable: it cannot
+     * tell you which day the balance leaves, and on a channel with a dozen
+     * packages it hides the shape of the schedule entirely. What the reader
+     * needs is the list — this instant, this much — so the total is no longer
+     * computed at all; only these rows are.
+     *
+     * Instants are grouped and summed through expiringAtInstant so a row can
+     * never quote a number that disagrees with the provider-level one.
+     * Returns null when the row carries no package detail, because "no drop"
+     * and "we cannot see the drops" are different answers and only the first
+     * one may be rendered as an empty list.
      */
-    function creditsSoonLine(entry, soon, nearest, now, windowDays) {
-      const windowText = windowDays > 0 ? '将在 ' + windowDays + ' 天内陆续过期' : '将陆续过期';
-      if (nearest === null) return creditNum(soon) + ' 分' + windowText;
-      const atAmount = expiringAtInstant(entry, nearest);
-      const when = '最早 ' + shortTime(nearest) + '（剩 ' + humanUntil(nearest, now) + '）';
-      return atAmount === null
-        ? creditNum(soon) + ' 分' + windowText + '，' + when
-        : creditNum(soon) + ' 分' + windowText + '，' + when + '到期 ' + creditNum(atAmount) + ' 分';
+    function expiringBatches(row, now, windowDays) {
+      if (!row || typeof row !== 'object') return null;
+      if (!Array.isArray(row.packages) || row.packages.length === 0) return null;
+      const cut = now + windowDays * DAY_MS;
+      const instants = [];
+      for (const pkg of row.packages) {
+        const at = pkg?.expiresAtMs;
+        const remain = Number(pkg?.remain);
+        if (!Number.isFinite(at) || at <= now || at > cut) continue;
+        if (!Number.isFinite(remain) || remain <= 0) continue;
+        if (instants.indexOf(at) < 0) instants.push(at);
+      }
+      instants.sort((a, b) => a - b);
+      return instants.map((at) => ({
+        atMs: at,
+        at: shortTime(at),
+        runway: humanUntil(at, now),
+        amount: expiringAtInstant(row, at),
+      }));
     }
 
     /*
@@ -892,59 +1010,128 @@ window.__ModuleLoader__.load({
     function withinWindow(storedSoon, storedNearest, scope, now) {
       const computed = expiringWithin(scope, now, DISPLAY_WINDOW_DAYS);
       if (computed === null) {
-        return { soon: Number(storedSoon) || 0, nearest: typeof storedNearest === 'number' ? storedNearest : null };
+        /* `fromStored` rides along because this number is no longer a statement
+           about THIS window: it was summed by whatever window the script that
+           wrote the file used. The caller must not caption it with our window —
+           a 15-day total under a "2 天内" heading is a false claim even though
+           every digit in it is real. */
+        return {
+          soon: Number(storedSoon) || 0,
+          nearest: typeof storedNearest === 'number' ? storedNearest : null,
+          ...(Number(storedSoon) > 0 ? { fromStored: true } : {}),
+        };
       }
       return computed;
     }
 
-    /** Per-provider view model, or null when there is nothing honest to show. */
+    /*
+     * Per-provider view model, or null when there is nothing honest to show.
+     *
+     * The card lists the drop SCHEDULE per account, one row per instant a
+     * balance disappears, and deliberately carries no provider-level total:
+     * "604 分将在 3 天内陆续过期" answers a question nobody asks — what you
+     * need to know is which day the balance leaves and how much goes with it.
+     * The one-token badge still shows a total, because that is all a 12px chip
+     * can hold, but inside the card the accounts speak for themselves.
+     *
+     * The snapshot is an external file: written by an older script, hand
+     * edited, or caught mid-write. Every array read is guarded — a throw in
+     * render takes the whole panel down, and a missing number is a far smaller
+     * bug than a white screen.
+     */
     function creditsView(entry, now) {
       if (!entry) return null;
       const overdue = Number(entry.overdueRemain) || 0;
       const win = withinWindow(entry.expiringSoon, entry.nearestExpiryMs, entry, now);
       const soon = win.soon;
       const nearest = win.nearest;
-      /* The snapshot is an external file: it can be written by an older
-         script, hand-edited, or caught mid-write. Every array read below is
-         guarded, because a throw inside render takes the whole panel down —
-         a wrong badge is a cosmetic bug, a white screen is not. */
       const errors = Array.isArray(entry.errors) ? entry.errors : [];
       const rows = Array.isArray(entry.accounts) ? entry.accounts : [];
       const failed = errors.length;
       if (soon <= 0 && overdue <= 0 && failed <= 0) return null;
+      const failedNames = errors.slice(0, 3)
+        .map((row) => (row && typeof row === 'object' ? row.nickname || row.scope : '') || '')
+        .filter(Boolean);
+
+      const accounts = [];
+      for (const row of rows) {
+        if (!row || typeof row !== 'object') continue;
+        const rowOverdue = Number(row.overdueRemain) || 0;
+        /* The batch list is the whole card, so it is also the filter: a row
+           with nothing dropping inside the window and no overdue balance has
+           nothing to say and would only add a heading with no rows under it.
+           A row WITH package detail that yields no batch is a real "nothing
+           drops" and is dropped; a row with NO detail is kept as unknown so
+           the card can say so instead of implying the balance is safe. */
+        const batches = expiringBatches(row, now, DISPLAY_WINDOW_DAYS);
+        const unknown = batches === null;
+        if (batches !== null && batches.length === 0 && rowOverdue <= 0) continue;
+        if (batches === null && !(Number(row.expiringSoon) > 0) && rowOverdue <= 0) continue;
+        /* The drawn list is capped (the card scrolls, but a 268px box cannot
+           hold a hundred rows); the SPOKEN list is not. A screen reader user
+           has no scroll gesture to discover the remainder with, so the title
+           is built from the full list while the card draws the first six and
+           counts the rest. */
+        const name = (row.nickname || row.scope) + '';
+        accounts.push({
+          name,
+          /* null detail is passed through rather than flattened to []: the
+             card renders an explicit "看不到明细" line for it, which is the
+             only honest thing to say. */
+          batches: batches === null ? null : batches.slice(0, 6),
+          more: batches !== null && batches.length > 6 ? batches.length - 6 : 0,
+          unknown,
+          overdue: rowOverdue,
+          spoken: unknown
+            ? name + '：看不到到期明细'
+            : name + '：' + (batches.map((b) => b.at + ' 到期 ' + creditNum(b.amount) + ' 分').join('，')
+              || '窗口内没有到期批次'),
+        });
+        /* The card scrolls, so the cap is generous — it exists to bound the
+           DOM on a snapshot with dozens of accounts, not to hide any. */
+        if (accounts.length >= 12) break;
+      }
+
       return {
         soon,
         overdue,
         failed,
         nearest,
+        card: {
+          windowDays: DISPLAY_WINDOW_DAYS,
+          accounts,
+          /* The card states the unreadable-account count, so it needs the count
+             and not just the names: a bare name list reads as a warning about
+             that account only. */
+          failed,
+          failedNames,
+        },
         label: soon > 0
-          ? creditNum(soon) + (nearest === null ? '' : '·' + daysUntil(nearest, now) + 'd')
+          ? creditNum(soon) + (nearest === null ? '' : '·' + untilToken(nearest, now))
           : overdue > 0 ? '!' + creditNum(overdue) : '?' + failed,
         /* Rows are muted when the warning is only "some accounts could not be
            read" — that is stale information, not imminent loss. */
         kind: soon > 0 ? 'soon' : overdue > 0 ? 'dead' : 'quiet',
+        /* The accessible name, assembled from the very rows the card draws, so
+           a screen reader and the card can never quote different numbers. */
         title: [
-          soon > 0 ? creditsSoonLine(entry, soon, nearest, now, DISPLAY_WINDOW_DAYS) : null,
+          soon > 0
+            ? win.fromStored === true
+              /* The figure survives but its window does not: keep the amount and
+                 drop the claim. "2 天内陆续过期" would caption a total summed over
+                 an unknown window — the one sentence this badge must never say. */
+              ? creditNum(soon) + ' 分已记录为临近过期，但这份快照没有逐笔明细，无法确认具体到期日'
+              : creditNum(soon) + ' 分将在 ' + DISPLAY_WINDOW_DAYS + ' 天内陆续过期'
+            : null,
           overdue > 0 ? creditNum(overdue) + ' 分已过到期时间但上游仍报余额，随时可能被回收' : null,
           /* Name the unreadable accounts: '?1' with no name gives the user
              nothing to act on, and a revoked credential is otherwise silent
              until it is re-logged-in. */
           failed > 0 ? failed + ' 个账号查不到积分（凭据失效或未登录）：'
-            + errors.slice(0, 3).map((row) => (row && typeof row === 'object' ? row.nickname || row.scope : '') || '').filter(Boolean).join('、') : null,
-          rows.slice(0, 3).map((row) => {
-            if (!row || typeof row !== 'object') return null;
-            const rowWin = withinWindow(row.expiringSoon, row.nearestExpiryMs, row, now);
-            /* A row whose only expiring balance sits outside the window has
-               nothing to say here — naming it under a 3-day heading would be
-               the same overstatement, one level down. */
-            if (!(rowWin.soon > 0) && !(row.overdueRemain > 0)) return null;
-            const at = rowWin.nearest === null ? '?' : shortTime(rowWin.nearest);
-            const atAmount = rowWin.nearest === null ? null : expiringAtInstant(row, rowWin.nearest);
-            /* Same rule as the headline: only name an amount next to a moment
-               when that amount really does expire at that moment. */
-            const atText = atAmount === null ? '' : ' 到期 ' + creditNum(atAmount) + ' 分';
-            return (row.nickname || row.scope) + '：窗口内 ' + creditNum(rowWin.soon) + ' 分，最早 ' + at + atText;
-          }).filter(Boolean).join('\n'),
+            + failedNames.join('、') : null,
+          /* Built from the full batch list, not the drawn slice: see the
+             spoken/ batches split in the loop above. */
+          accounts.map((row) => row.spoken).join('\n'),
         ].filter(Boolean).join('\n'),
       };
     }
@@ -1143,6 +1330,34 @@ window.__ModuleLoader__.load({
       return { pos, place };
     }
 
+    /*
+     * Routes that another plugin DERIVED from a real provider. Both wrappers
+     * exist to unlock image input and both advertise themselves as a separate
+     * provider, so the column listed the same brand two or three times:
+     *
+     *   dsh-vision-router  registers "<id>-vision" and names it
+     *                      "<source name> + 自动识图"
+     *   @liustack/modlens  registers "modlens-<id>" (legacy "deepseek-modlens")
+     *                      and names it "<source name> (modlens vision)"
+     *
+     * They stay registered and selectable through the official selector and
+     * the recent rail; the column only lists the sources themselves. Matching
+     * is on the published label first, because that is the part both wrappers
+     * document, and falls back to the id convention for a modlens instance
+     * whose custom providerId skips the label — never on a bare "-vision"
+     * suffix alone, which a real provider may legitimately carry.
+     */
+    const DERIVED_LABEL = /(?:\+\s*自动识图|\(\s*modlens vision\s*\))\s*$/i;
+    const DERIVED_ID = /^(?:modlens-|deepseek-modlens$)/;
+
+    function isDerivedProvider(entry) {
+      const label = entry && typeof entry.name === 'string' ? entry.name : '';
+      const id = entry && typeof entry.provider === 'string' ? entry.provider : '';
+      if (DERIVED_LABEL.test(label)) return true;
+      if (DERIVED_ID.test(id)) return true;
+      return /-vision$/.test(id) && label.indexOf('自动识图') >= 0;
+    }
+
     /** Radar body: search box + provider column + flying model column. */
     function RadarPanel({ data, error, t, onDone, onPick, effortBar, credits, creditsFoot }) {
       const cur = data.current;
@@ -1152,8 +1367,14 @@ window.__ModuleLoader__.load({
        * never produce a selection, they only lengthen the column and push the
        * real entries out of sight. Filtering happens before search so an empty
        * provider can never "match" and re-enter the list.
+       *
+       * Derived routes are dropped by the same rule, with one exception: the
+       * route the session is ALREADY on. Hiding that one would leave the panel
+       * with no row to highlight and no way to see which route is live — it
+       * would look like the panel opened on some unrelated provider.
        */
-      const stocked = data.providers.filter(p => p.models.length > 0);
+      const stocked = data.providers.filter(p => p.models.length > 0
+        && (!isDerivedProvider(p) || (cur && cur.provider === p.provider)));
 
       const [query, setQuery] = React.useState('');
       const [active, setActive] = React.useState(() => pickDefaultProvider(stocked, cur));
@@ -1254,7 +1475,9 @@ window.__ModuleLoader__.load({
           failures.map(f => h('div', { className: 'mr-fail', key: 'f:' + f.id, title: f.message },
             f.id === '*'
               ? t('groupLoadFailedAll', { message: f.message })
-              : t('groupLoadFailed', { name: f.name || f.id, message: f.message }),
+              : f.id === '*trimmed'
+                ? t('groupTrimmed', { names: f.message })
+                : t('groupLoadFailed', { name: f.name || f.id, message: f.message }),
           )),
         ),
         h('div', { className: 'mr-cols' },
@@ -1287,10 +1510,10 @@ window.__ModuleLoader__.load({
                   onClick: () => setActive(p.provider),
                 },
                   h('span', { className: 'n' }, p.name),
-                  warn ? h('span', {
-                    className: 'x' + (warn.kind === 'soon' ? '' : warn.kind === 'dead' ? ' dead' : ' quiet'),
-                    title: warn.title,
-                  }, warn.label) : null,
+                  /* A real hover card instead of title=…: the badge is one
+                     token wide, so the explanation has to live in something
+                     that can be laid out. See CreditsBadge. */
+                  warn ? h(CreditsBadge, { view: warn, t }) : null,
                   h('span', { className: 'c' + (p.models.length === 0 ? ' zero' : '') },
                     String(p.models.length)));
               }),
@@ -1348,6 +1571,151 @@ window.__ModuleLoader__.load({
           creditsFoot || null,
           h('span', null, '↑↓ Enter · Esc'),
         ),
+      );
+    }
+
+    /*
+     * The credits card, opened by hovering the badge.
+     *
+     * It replaces a native `title` tooltip, which was the whole problem: a
+     * tooltip cannot be laid out. The old string put "300 分将在 3 天内陆续过期，
+     * 最早 11-13 09:02（剩 17 小时）到期 100 分" on line one and "182****5914：
+     * 窗口内 300 分，最早 11-13 09:02 到期 100 分" on line two, so the window
+     * total and the first drop each appeared twice in a paragraph with no
+     * column to compare them in, and the browser re-wrapped the whole thing at
+     * its own width.
+     *
+     * This card answers a different question: not "how much in total" but
+     * "which day does it leave, and how much goes". So it is a schedule, not a
+     * summary — one block per account, one row per instant a balance drops,
+     * time on the left, amount on the right, amounts on tabular numerals so
+     * they stack into a column the eye can scan without re-reading a sentence.
+     *
+     * The list scrolls (an account can hold many batches, and a snapshot can
+     * hold many accounts). That is why .mr-cred takes pointer events and the
+     * badge delays its close: the pointer has to survive the trip from the
+     * badge into the card, and a card that vanished on the way would be
+     * unreachable by mouse.
+     *
+     * Positioning mirrors usePopoverPlacement (same GAP/MARGIN constants, same
+     * flip test) because the badge can sit anywhere in a scrolling popover; a
+     * card that ran off the bottom edge would be as unreadable as the tooltip.
+     */
+    function CreditsCard({ view, anchor, t, onStay, onLeave }) {
+      const card = view.card;
+      const body = [];
+      for (const row of card.accounts) {
+        const lines = [];
+        if (row.batches === null) {
+          /* No package detail: say so. An empty list here would read as "nothing
+             expires", which is the one claim this row cannot support. */
+          lines.push(h('div', { className: 'mr-cred-row', key: 'u' },
+            h('span', { className: 't' }, t('creditsNoDetail'))));
+        } else {
+          for (const b of row.batches) {
+            lines.push(h('div', { className: 'mr-cred-row', key: 'b:' + b.atMs },
+              h('span', { className: 't' },
+                b.at,
+                b.runway === null ? null : h('span', { className: 'r' }, b.runway)),
+              h('span', { className: 'a' }, creditNum(b.amount) + ' 分'),
+            ));
+          }
+          if (row.batches.length === 0) {
+            lines.push(h('div', { className: 'mr-cred-row', key: 'e' },
+              h('span', { className: 't' }, t('creditsNoBatch'))));
+          }
+        }
+        if (row.overdue > 0) {
+          lines.push(h('div', { className: 'mr-cred-row over', key: 'o' },
+            h('span', { className: 't' }, t('creditsOverdueRow')),
+            h('span', { className: 'a' }, creditNum(row.overdue) + ' 分'),
+          ));
+        }
+        if (row.more > 0) {
+          lines.push(h('div', { className: 'mr-cred-more', key: 'm' },
+            t('creditsMore', { n: row.more })));
+        }
+        body.push(h('div', { className: 'mr-cred-acct', key: 'a:' + row.name },
+          h('div', { className: 'n' }, row.name),
+          lines,
+        ));
+      }
+      return h('div', { className: 'mr-cred', style: anchor, role: 'tooltip',
+          onMouseEnter: onStay, onMouseLeave: onLeave },
+        h('div', { className: 'mr-cred-hd' },
+          /* No total on the right: the badge this card hangs off already shows
+             it three pixels away, and repeating it here made the same token
+             appear twice in one glance — which reads as two different figures
+             when the eye compares them against the rows below. */
+          h('span', { className: 'n' }, t('creditsCardTitle', { days: card.windowDays })),
+        ),
+        h('div', { className: 'mr-cred-list' }, body),
+        /* An empty list is not an error, but it is not self-explanatory either:
+           an old snapshot with no package detail still yields a badge total and
+           nothing to enumerate here. Say that rather than showing a blank box. */
+        body.length === 0 ? h('div', { className: 'mr-cred-note' }, t('creditsEmptyCard')) : null,
+        card.failed > 0 ? h('div', { className: 'mr-cred-note' },
+          card.failed + ' 个账号查不到积分（凭据失效或未登录）'
+          + (card.failedNames.length ? '：' + card.failedNames.join('、') : '')) : null,
+      );
+    }
+
+    /* The card is 268px wide (CSS) and must stay inside the viewport no matter
+       where the badge sits, so it is anchored like the popover: right edges
+       aligned, opening upward unless there is no room there. */
+    const CARD_W = 268;
+    const CARD_GAP = 6;
+
+    function cardAnchor(rect) {
+      const left = Math.min(
+        Math.max(rect.right - CARD_W, POPOVER_MARGIN),
+        window.innerWidth - CARD_W - POPOVER_MARGIN,
+      );
+      const above = rect.top - CARD_GAP - POPOVER_MARGIN;
+      const below = window.innerHeight - rect.bottom - CARD_GAP - POPOVER_MARGIN;
+      /* Upward by default (the badge sits low in a composer popover); flip only
+         when the upper side cannot hold the card and the lower one can. */
+      const openUp = above >= 150 || above >= below;
+      return openUp
+        ? { left, bottom: window.innerHeight - rect.top + CARD_GAP }
+        : { left, top: rect.bottom + CARD_GAP };
+    }
+
+    /**
+     * The expiring-credits badge plus its hover card.
+     *
+     * The badge itself must stay one token wide — the provider row has ~190px
+     * for name, badge and model count — so the card is what carries the
+     * explanation. Hover and focus both open it, because a `title` tooltip was
+     * the only way to reach the text before and keyboards could reach that.
+     */
+    function CreditsBadge({ view, t }) {
+      const [rect, setRect] = React.useState(null);
+      /* The card is interactive (its list scrolls), so the pointer has to cross
+         the few pixels of gap between badge and card without the card closing
+         under it. A plain onMouseLeave would slam it shut on the first pixel of
+         that gap. The timer is cancelled by entering either element, and it is
+         a no-op when the card was opened by keyboard. */
+      const timer = React.useRef(null);
+      const cancel = () => { if (timer.current !== null) { clearTimeout(timer.current); timer.current = null; } };
+      const open = (el) => { cancel(); if (el) setRect(cardAnchor(el.getBoundingClientRect())); };
+      const close = () => {
+        cancel();
+        timer.current = setTimeout(() => { timer.current = null; setRect(null); }, 160);
+      };
+      React.useEffect(() => cancel, []);
+      return h(React.Fragment, null,
+        h('span', {
+          className: 'x' + (view.kind === 'soon' ? '' : view.kind === 'dead' ? ' dead' : ' quiet'),
+          /* Kept as the accessible name: a screen reader has no hover. */
+          'aria-label': view.title,
+          tabIndex: 0,
+          onMouseEnter: e => open(e.currentTarget),
+          onMouseLeave: close,
+          onFocus: e => open(e.currentTarget),
+          onBlur: close,
+        }, view.label),
+        rect ? ReactDOM.createPortal(h(CreditsCard, { view, anchor: rect, t, onStay: cancel, onLeave: close }), document.body) : null,
       );
     }
 
@@ -1680,6 +2048,7 @@ window.__ModuleLoader__.load({
             noMatch: '没有匹配项', noModels: '该提供方没有暴露任何模型',
             groupLoadFailed: '{name} 加载失败：{message}',
             groupLoadFailedAll: '提供方列表加载失败：{message}',
+            groupTrimmed: '提供方太多，这一列放不下全部；没显示的：{names}',
             retry: '重试',
             switching: '切换中…', footHint: '点击模型即切换本会话模型',
             vision: '视觉', effort: '推理等级',
@@ -1688,6 +2057,12 @@ window.__ModuleLoader__.load({
             dockIdle: '模型雷达', dockTitle: '模型雷达：按提供方分组浏览全部模型（不替换输入框里的官方选择器）',
             creditsNone: '无积分快照', creditsUnknown: '快照不可用',
             creditsJustNow: '刚刷新', creditsAgo: '快照', creditsWindowSuffix: '天窗口',
+            creditsCardTitle: '到期明细 · 未来 {days} 天',
+            creditsNoDetail: '看不到到期明细',
+            creditsNoBatch: '窗口内没有到期批次',
+            creditsOverdueRow: '已过期仍在账上',
+            creditsMore: '另有 {n} 个批次，滚动查看',
+            creditsEmptyCard: '这份快照没有逐笔到期明细',
             creditsRefresh: '刷新', creditsRefreshing: '查询中…',
             creditsRefreshTitle: '跑一次报告脚本，向三家各查一轮（这是唯一会打到上游的按钮）',
             creditsHint: '只读本地快照，不向上游发请求；要最新数字点右侧刷新',
@@ -1703,6 +2078,7 @@ window.__ModuleLoader__.load({
             noMatch: 'No matches', noModels: 'This provider advertises no models',
             groupLoadFailed: '{name} failed to load: {message}',
             groupLoadFailedAll: 'Provider list failed to load: {message}',
+            groupTrimmed: 'Too many providers for one column. Hidden: {names}',
             retry: 'Retry',
             switching: 'Switching…', footHint: 'Click a model to switch this session',
             vision: 'vision', effort: 'Effort',
@@ -1711,6 +2087,12 @@ window.__ModuleLoader__.load({
             dockIdle: 'Model radar', dockTitle: 'Model radar: browse every model grouped by provider (the shipped composer selector stays in place)',
             creditsNone: 'no credits snapshot', creditsUnknown: 'credits snapshot unavailable',
             creditsJustNow: 'credits just refreshed', creditsAgo: 'credits snapshot', creditsWindowSuffix: 'd window',
+            creditsCardTitle: 'Expiring · next {days} days',
+            creditsNoDetail: 'no batch detail',
+            creditsNoBatch: 'nothing expires in window',
+            creditsOverdueRow: 'overdue, still on the books',
+            creditsMore: '{n} more batches, scroll',
+            creditsEmptyCard: 'this snapshot carries no per-batch detail',
             creditsRefresh: 'Refresh', creditsRefreshing: 'querying…',
             creditsRefreshTitle: 'Run the report script once — one round per channel upstream (the only button here that reaches them)',
             creditsHint: 'Reads a local snapshot only, no upstream calls; press Refresh for current figures',

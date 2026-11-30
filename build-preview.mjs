@@ -56,14 +56,38 @@ function withFrame(key, fn) {
   try { return fn(); } finally { frames.pop(); }
 }
 
-const mod = loaded.factory((n) => { if (n === 'react') return React; throw new Error('unexpected require ' + n); });
+/* client.js requires exactly two modules. react-dom is only used for
+   createPortal into document.body, and the preview never mounts React — it
+   serializes the element tree to a string — so a passthrough that marks the
+   node as a portal is enough to keep the shape faithful. */
+/* client.js reads a handful of globals at render time. None of them affect the
+   element tree the preview serializes, but the expressions are evaluated while
+   the tree is built, so they have to exist. */
+globalThis.document = { body: {}, addEventListener() {}, removeEventListener() {} };
+const ReactDOM = { createPortal: (node) => node };
+const mod = loaded.factory((n) => {
+  if (n === 'react') return React;
+  if (n === 'react-dom') return ReactDOM;
+  throw new Error('unexpected require ' + n);
+});
 
 const dicts = {};
 const registrations = [];
 const ctx = {
   effect: (fn) => fn(),
   slots: { inject: (k, cb) => cb(), register: (o, c) => { registrations.push({ o, c }); return () => {}; } },
-  locale: { register: (ns, d) => { dicts[ns] = d; return () => {}; }, bind: (ns) => (k) => dicts[ns].zh[k] || k },
+  /* Interpolation matters here: the column-budget notice is the only string in
+     the panel that carries parameters, so a stub that skips substitution would
+     render "{names}" and make the preview look broken in a way the real panel
+     is not. Same contract as the host: replace {word}, leave unknown ones. */
+  locale: {
+    register: (ns, d) => { dicts[ns] = d; return () => {}; },
+    bind: (ns) => (k, params) => {
+      const template = (dicts[ns] && dicts[ns].zh[k]) || k;
+      if (!params) return template;
+      return template.replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match);
+    },
+  },
 };
 mod.apply(ctx);
 const t = ctx.locale.bind('dsh-model-radar');
@@ -89,9 +113,23 @@ const providers = [
   { provider: 'zhipu', name: 'Zhipu', models: [mk('glm-5.3', 128000, false)] },
   { provider: 'bailian', name: 'Bailian', models: [mk('qwen3-max', 131072, false)] },
   { provider: 'minimax', name: 'MiniMax', models: [mk('minimax-m2', 200000, false)] },
+  /* The two real providers that used to be crowded out of the column, plus the
+     derived twins that crowded them out. Both halves are needed: the real rows
+     must survive, the twins must not appear — a fixture with only one half
+     would pass whether or not the filter works. */
+  { provider: 'our-free-model-region', name: 'Our Free Model · region-limited', models: [mk('ofm-region-a', 128000, false)] },
+  { provider: 'magpie-anthropic', name: 'Magpie · Anthropic', models: [mk('claude-sonnet-5', 200000, true)] },
+  { provider: 'zhipu-vision', name: 'Zhipu + 自动识图', models: [mk('glm-5.3', 128000, false)] },
+  { provider: 'qoder-vision', name: 'Qoder + 自动识图', models: [mk('qfmodel', 32000, false)] },
+  { provider: 'modlens-ofm', name: 'Our Free Model (modlens vision)', models: [mk('kilo-auto', 200000, true)] },
 ];
 const catalog = {
   providers,
+  /* The column-budget notice, in the shape the host now emits. Rendered here
+     because it is a one-line warning above the columns and the whole point is
+     that a hidden provider is never silent — a preview without it would keep
+     the regression invisible in exactly the way that shipped it. */
+  failures: [{ id: '*trimmed', name: '', message: 'Trae Global、Qoder Global、WorkBuddy Global' }],
   current: { provider: 'deepseek-account', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' },
   recent: [
     { provider: 'ofm', model: 'kilo-auto' },

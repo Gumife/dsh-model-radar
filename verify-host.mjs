@@ -353,6 +353,12 @@ const readDiary = async () => {
   catch { return []; }
 };
 
+/* Start from an empty diary. Earlier cases in this file deliberately corrupt the
+   snapshot and register a missing script, and those now leave their own lines
+   here (that is the whole point of recording handled failures) — so the count
+   below measures THIS section's failure, not the whole run's history. */
+await rm(diaryFile, { force: true });
+
 const healthyAgents = services.agents;
 services.agents = { get() { throw new Error('agents seam exploded'); } };
 const failing = await call({ body: { command: 'catalog', sessionId: 'session-live' } });
@@ -386,6 +392,25 @@ await call({ body: { command: 'credits' } });
 const afterSuccess = (await readDiary()).length;
 ok('diary: successful requests write nothing', afterSuccess === beforeSuccess,
   beforeSuccess + ' -> ' + afterSuccess);
+
+/* A HANDLED failure (ok:false, status 200) must be recorded too. The credits
+ * commands never throw, so before this they left no trace at all — the one
+ * question this file exists to answer ("the button did nothing, why?") had no
+ * answer for the one command that reaches upstream. */
+await rm(diaryFile, { force: true });
+const unscripted = await call({ body: { command: 'creditsRefresh' } });
+const handledLines = await readDiary();
+ok('diary: creditsRefresh failure is answered, not thrown', unscripted.status === 200 && unscripted.body.ok === false,
+  'status ' + unscripted.status);
+ok('diary: a handled creditsRefresh failure IS recorded', handledLines.length === 1, 'lines=' + handledLines.length);
+const handledEntry = handledLines.length === 1 ? JSON.parse(handledLines[0]) : {};
+ok('diary: the handled line names the command', handledEntry.command === 'creditsRefresh', String(handledEntry.command));
+/* Which failure the refresh hits depends on the host: a missing registration,
+   a refused spawn and a non-zero exit all land here as ok:false. The assertion
+   is that SOME reason was recorded — a blank message would leave the reader
+   where they started. */
+ok('diary: the handled line carries a reason', typeof handledEntry.message === 'string' && handledEntry.message.length > 0,
+  String(handledEntry.message));
 
 await rm(logDirProbe, { recursive: true, force: true });
 

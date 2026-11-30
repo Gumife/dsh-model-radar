@@ -69,7 +69,8 @@ plugin_manager install_bundle(target='<克隆路径>/dsh-model-radar')
 
 徽标挂在**提供方行**上，数据来自 `~/.dsh/credits-expiry/latest.json`，由外部脚本写入，**脚本不在本仓库内**。
 
-- 窗口 3 天。三种形态：`1258·3d`（窗口内将过期）、`!N`（已过期但仍有余额）、`?N`（账号读不到）。干净渠道不显示 0。
+- 窗口 2 天。三种形态：`1258·2d` / `604·16h`（窗口内将过期，不足一天时按小时报）、`!N`（已过期但仍有余额）、`?N`（账号读不到）。干净渠道不显示 0。
+- 数字一律从快照的**逐笔明细**按上面的窗口重算，不信快照里存的总数——那个数是写快照的脚本按它自己的窗口算的。唯一的例外是账号没有逐笔明细，此时退回存的总数，**并且标题改口不再宣称窗口**：退回的数字属于哪个窗口无从得知。
 - 页脚那个「快照 Nh」不是装饰——它是这组数字的可信边界。
 
 ## 验证
@@ -79,6 +80,7 @@ node --check index.js ; node --check client.js
 node tests/fmt.mjs && node tests/catalog.mjs && node tests/credits.mjs
 node verify-client.mjs
 node verify-host.mjs
+node verify-catalog-budget.mjs
 ```
 
 全部桩驱动，不需要登录态，也不碰真实 profile。

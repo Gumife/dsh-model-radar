@@ -43,7 +43,13 @@ if (!loaded) throw new Error('client.js never called __ModuleLoader__.load');
 console.log('module id =', loaded.id);
 
 /* ── minimal React ─────────────────────────────────────────────────────── */
+/* Two arrays, deliberately. One render can expand the same component several
+ * times (a badge inside a list row), so the stack must be LIFO and the state
+ * registry must outlive it. Keeping both in one array made pop() remove
+ * whichever frame happened to sit last, which silently discarded a nested
+ * component's state: a hover that called setState looked like it did nothing. */
 const frames = [];
+const stack = [];
 /* Effects stay inert for the render-shape assertions (they would need a DOM),
    but the last section turns this on so the callbacks actually RUN. Rendering
    alone once let a reference to an undefined variable ship inside a callback
@@ -63,7 +69,7 @@ const React = {
   }),
   Fragment: Symbol('Fragment'),
   useState: (init) => {
-    const frame = frames[frames.length - 1];
+    const frame = stack[stack.length - 1];
     const i = frame.cursor++;
     if (!(i in frame.slots)) frame.slots[i] = typeof init === 'function' ? init() : init;
     return [frame.slots[i], (next) => {
@@ -76,7 +82,7 @@ const React = {
   },
   useCallback: (fn) => fn,
   useRef: (init) => {
-    const frame = frames[frames.length - 1];
+    const frame = stack[stack.length - 1];
     const i = frame.cursor++;
     if (!(i in frame.slots)) frame.slots[i] = { current: init === undefined ? null : init };
     return frame.slots[i];
@@ -106,8 +112,8 @@ function withFrame(component, fn) {
   let frame = frames.find(f => f.key === component);
   if (!frame) { frame = { key: component, cursor: 0, slots: {} }; frames.push(frame); }
   frame.cursor = 0;
-  frames.push(frame);
-  try { return fn(); } finally { frames.pop(); }
+  stack.push(frame);
+  try { return fn(); } finally { stack.pop(); }
 }
 
 const mod = loaded.factory(requireStub);
@@ -283,6 +289,23 @@ dockFrame.slots[4] = {
       { id: 'deepseek-v4.1', name: 'DeepSeek V4.1', contextWindow: 128000 },
     ] },
     { provider: 'zhipu', name: 'Zhipu', models: [{ id: 'glm-5.3', name: 'GLM 5.3', contextWindow: 200000 }] },
+    /* Derived routes from the two wrapper plugins. Both are real, selectable
+       providers in the llm registry and both used to appear in the column as a
+       second copy of a brand that is already listed above. */
+    { provider: 'zhipu-vision', name: 'Zhipu + 自动识图', models: [{ id: 'glm-5.3', name: 'GLM 5.3', inputModalities: ['text', 'image'] }] },
+    { provider: 'modlens-workbuddy', name: 'WorkBuddy (modlens vision)', models: [{ id: 'deepseek-v4.1', name: 'DeepSeek V4.1', inputModalities: ['text', 'image'] }] },
+    /* A modlens instance with a custom providerId: the label carries no suffix,
+       so only the id convention identifies it. */
+    { provider: 'deepseek-modlens', name: 'DeepSeek Vision', models: [{ id: 'deepseek-v4.1', name: 'DeepSeek V4.1', inputModalities: ['text', 'image'] }] },
+
+    /* Negative controls — real providers whose names LOOK derived. Each one
+       must survive the filter: a rule that matched on "·", on a parenthetical,
+       or on a bare "-vision" suffix would silently delete a real route. These
+       are the exact labels on the machine this plugin runs on. */
+    { provider: 'magpie-anthropic', name: 'Magpie · Anthropic', models: [{ id: 'claude-sonnet-4', name: 'Claude Sonnet 4', contextWindow: 200000 }] },
+    { provider: 'our-free-model-region', name: 'Our Free Model · region-limited', models: [{ id: 'mimo-v2.5-free', name: 'MiMo V2.5 Free', contextWindow: 64000 }] },
+    { provider: 'qoder', name: 'Qoder', models: [{ id: 'qfmodel', name: 'QF Model', contextWindow: 32000 }] },
+    { provider: 'custom-vision', name: 'Custom Vision', models: [{ id: 'cv-1', name: 'CV 1', contextWindow: 8000 }] },
   ],
   current: { provider: 'workbuddy', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' },
   recent: [{ provider: 'workbuddy', model: 'deepseek-v4.1' }],
@@ -491,6 +514,73 @@ for (const needle of ['WorkBuddy', 'Zhipu', 'deepseek-v4.1-flash', '最近使用
 }
 console.log('open text sample =', openText.slice(0, 160).replace(/\s+/g, ' '));
 
+const collectByClass = (root, match) => {
+  const hits = [];
+  const walk = (node) => {
+    if (node === null || node === undefined || typeof node !== 'object') return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (node.props && typeof node.props.className === 'string' && match(node.props.className)) hits.push(node);
+    if (node.props) walk(node.props.children);
+  };
+  walk(root);
+  return hits;
+};
+
+/*
+ * Derived routes stay out of the provider column.
+ *
+ * dsh-vision-router mints "<id>-vision" ("<name> + 自动识图") and
+ * @liustack/modlens mints "modlens-<id>" ("<name> (modlens vision)"). Both are
+ * genuine selectable providers, so the catalog still carries them; listing
+ * them beside their own source turned the column into the same brand two or
+ * three times, which is the "好乱" this exists to prevent.
+ *
+ * The rows are counted, not just the text: a label could be renamed and slip
+ * past a text assertion while the duplicate row stayed. The fixture holds six
+ * real providers and three derived ones, so the column must show exactly six.
+ */
+const provRows = collectByClass(openTree, c => typeof c === 'string' && /\bmr-prov\b/.test(c));
+if (provRows.length !== 6) {
+  throw new Error('the provider column must list only the real providers (6), got ' + provRows.length);
+}
+for (const derived of ['自动识图', 'modlens vision']) {
+  if (openText.includes(derived)) {
+    throw new Error('a derived route is still listed in the provider column: ' + derived);
+  }
+}
+/*
+ * The negative controls. Each of these is a real route on the machine this
+ * plugin runs on, and each one resembles a derived label in some way: a "·"
+ * separator, a trailing parenthetical, or a "-vision" suffix. Deleting any of
+ * them would be a worse bug than the duplication being fixed here, so they are
+ * asserted by name.
+ */
+for (const real of ['Magpie · Anthropic', 'Our Free Model · region-limited', 'Qoder', 'Custom Vision']) {
+  if (!openText.includes(real)) {
+    throw new Error('a real provider was filtered out as derived: ' + real);
+  }
+}
+
+/*
+ * The one exception: a session already sitting on a derived route keeps its
+ * row. Hiding it would drop the highlight and make the panel look like it
+ * opened on an unrelated provider.
+ */
+const liveDerived = structuredClone(dockFrame.slots[4]);
+liveDerived.current = { provider: 'zhipu-vision', model: 'glm-5.3' };
+dockFrame.slots[4] = liveDerived;
+const derivedTree = expand(dock[0].component(dockProps));
+const derivedRows = collectByClass(derivedTree, c => typeof c === 'string' && /\bmr-prov\b/.test(c));
+if (derivedRows.length !== 7) {
+  throw new Error('the live derived route lost its row — expected 7, got ' + derivedRows.length);
+}
+if (!textOf(derivedTree).join(' ').includes('自动识图')) {
+  throw new Error('the live derived route is not visible while the session is on it');
+}
+dockFrame.slots[4] = structuredClone(liveDerived);
+delete dockFrame.slots[4].current;
+dockFrame.slots[4].current = { provider: 'workbuddy', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' };
+
 /*
  * Credits badge. useCredits appends slots 8..11 AFTER the shipped eight, so
  * seeding slot 8 with a snapshot is enough to drive the whole badge path — and
@@ -514,13 +604,13 @@ dockFrame.slots[8] = {
            old tooltip pinned all 17.92 to that single moment and no assertion
            could see it was wrong. */
         accounts: [{ scope: 'cn/aa', nickname: 'Gumife', total: 7596.9, expiringSoon: 17.92,
-          nearestExpiryMs: now + 3 * DAY,
+          nearestExpiryMs: now + 36 * 3600000,
           packages: [
-            { name: 'a', remain: 12.92, expiresAtMs: now + 3 * DAY },
+            { name: 'a', remain: 12.92, expiresAtMs: now + 36 * 3600000 },
             { name: 'b', remain: 5, expiresAtMs: now + 9 * DAY },
           ] }],
         errors: [{ scope: 'cn/bb', nickname: 'x', error: 'boom' }],
-        expiringSoon: 17.92, overdueRemain: 0, nearestExpiryMs: now + 3 * DAY,
+        expiringSoon: 17.92, overdueRemain: 0, nearestExpiryMs: now + 36 * 3600000,
       },
       qoder: {
         accounts: [{ scope: 'qoder-1', nickname: 'G3', total: 0, expiringSoon: 0, packages: [] }],
@@ -541,9 +631,9 @@ console.log('badge text sample =', badgeText.slice(0, 120).replace(/\s+/g, ' '))
 if (!classesOf(badgeTree).some(c => c === 'x' || c.startsWith('x '))) {
   throw new Error('no .x badge element rendered while a snapshot was seeded');
 }
-/* 12.92, not the stored 17.92: the badge must be the 3-day re-cut. */
-if (!/12\.9·3d/.test(badgeText)) {
-  throw new Error('the workbuddy badge did not show the 3-day amount·days — got: ' + badgeText.replace(/\s+/g, ' ').slice(0, 200));
+/* 12.92, not the stored 17.92: the badge must be the 2-day re-cut. */
+if (!/12\.9·1d/.test(badgeText)) {
+  throw new Error('the workbuddy badge did not show the 2-day amount·days — got: ' + badgeText.replace(/\s+/g, ' ').slice(0, 200));
 }
 /* A channel with nothing expiring and nothing failing gets NO badge, not a zero. */
 if (/0·\d+d|\?0\b/.test(badgeText)) {
@@ -551,37 +641,149 @@ if (/0·\d+d|\?0\b/.test(badgeText)) {
 }
 
 /*
- * The tooltip sentence. This fixture is the reason the bug survived: with an
+ * The credits copy. This fixture is the reason the bug survived: with an
  * empty packages[] there is no way to tell a window total apart from the
  * amount expiring at the first instant, so the false "1904 分将在 <instant>
  * 过期" read as correct. Seed real package detail so the claim is checked
  * against something, then assert the two figures stay separate.
+ *
+ * The sentence itself moved out of a native `title` (which cannot be laid
+ * out) and into a hover card; the SAME string is still carried as the badge's
+ * aria-label, so the wording assertions below keep guarding the copy, and the
+ * card assertions after them prove the numbers are laid out in two columns.
  */
-const titled = findNode(badgeTree, n => n.props && typeof n.props.title === 'string'
-  && n.props.title.indexOf('过期') >= 0);
-if (!titled) throw new Error('the expiring badge lost its tooltip sentence');
-const tip = titled.props.title;
-console.log('credits tooltip =', tip.replace(/\n/g, ' | ').slice(0, 220));
+const titled = findNode(badgeTree, n => n.props && typeof n.props['aria-label'] === 'string'
+  && n.props['aria-label'].indexOf('过期') >= 0);
+if (!titled) throw new Error('the expiring badge lost its accessible description');
+if (titled.props.title !== undefined) {
+  throw new Error('the badge still carries a native title=… — that tooltip cannot be laid out, which is the bug');
+}
+const tip = titled.props['aria-label'];
+console.log('credits aria-label =', tip.replace(/\n/g, ' | ').slice(0, 220));
 /* The wrong shape is an amount followed DIRECTLY by a timestamp; the right
-   shape puts "3 天内陆续过期" between them and names the instant separately. */
+   shape puts "2 天内陆续过期" between them and names each instant separately. */
 if (/分将在 \d\d-\d\d \d\d:\d\d/.test(tip)) {
-  throw new Error('the tooltip still pins the whole window total to one instant: ' + tip);
+  throw new Error('the description still pins the whole window total to one instant: ' + tip);
 }
-if (!/3 天内陆续过期/.test(tip)) {
-  throw new Error('the tooltip does not name the 3-day window — got: ' + tip);
+if (!/2 天内陆续过期/.test(tip)) {
+  throw new Error('the description does not name the 2-day window — got: ' + tip);
 }
-if (!/到期 12\.9 分/.test(tip)) {
-  throw new Error('the tooltip does not name the amount expiring at the first instant — got: ' + tip);
-}
-/* The fixture's 17.92 total covers a package 9 days out, so a 3-day panel must
+/* The fixture's 17.92 total covers a package 9 days out, so a 2-day panel must
    show 12.92 — if the stored total leaks through, the window change did not
    take. */
 if (/17\.9 分将在/.test(tip)) {
-  throw new Error('the tooltip still shows the 15-day total under a 3-day window: ' + tip);
+  throw new Error('the description still shows the 15-day total under a 2-day window: ' + tip);
 }
-if (!/12\.9 分将在 3 天内/.test(tip)) {
-  throw new Error('the tooltip does not show the re-cut 3-day total — got: ' + tip);
+if (!/12\.9 分将在 2 天内/.test(tip)) {
+  throw new Error('the description does not show the re-cut 2-day total — got: ' + tip);
 }
+/* Per-account lines: the batch that leaves inside the window is named with its
+   own amount, and the one 9 days out is not mentioned at all. */
+if (!/Gumife：.*到期 12\.9 分/.test(tip)) {
+  throw new Error('the description does not list the batch per account — got: ' + tip);
+}
+if (/到期 5 分/.test(tip)) {
+  throw new Error('the description names a batch that expires outside the 2-day window: ' + tip);
+}
+
+/*
+ * The card. The old layout was unreadable because a native tooltip cannot be
+ * laid out at all: it re-wrapped at the browser's whim and stacked the window
+ * total directly on top of the per-account restatement of the same figure.
+ * Prove the replacement really is a two-column grid whose keys and values are
+ * SEPARATE nodes — a card that emitted one long string would look identical to
+ * the tooltip in the tree and pass every wording assertion above.
+ *
+ * Hover is simulated by invoking the handler the badge actually wires up: a
+ * card that only exists in a code path nothing calls is not a card.
+ */
+const openCard = () => {
+  const badge = findNode(badgeTree, n => n.props && typeof n.props.onMouseEnter === 'function'
+    && typeof n.props.className === 'string' && /^x(\s|$)/.test(n.props.className));
+  if (!badge) throw new Error('the expiring badge no longer opens anything on hover');
+  badge.props.onMouseEnter({
+    currentTarget: {
+      getBoundingClientRect: () => ({ top: 700, bottom: 718, left: 900, right: 960, width: 60, height: 18 }),
+    },
+  });
+  const tree = expand(dock[0].component(dockProps));
+  return { tree, card: findNode(tree, n => n.props && n.props.className === 'mr-cred') };
+};
+const { tree: cardTree, card } = openCard();
+if (!card) throw new Error('hovering the badge rendered no .mr-cred card — it is still a native tooltip');
+if (card.props.role !== 'tooltip') throw new Error('the card must be role="tooltip" so it is announced as the badge description');
+/* Anchored to the badge and pinned inside the viewport, like the popover. */
+for (const side of ['left', 'top', 'bottom']) {
+  if (card.props.style[side] !== undefined && typeof card.props.style[side] !== 'number') {
+    throw new Error('the card anchor must be a pixel number, got ' + side + '=' + card.props.style[side]);
+  }
+}
+if (card.props.style.left === undefined) throw new Error('the card is not horizontally anchored to the badge');
+if (card.props.style.top === undefined && card.props.style.bottom === undefined) {
+  throw new Error('the card is not vertically anchored to the badge');
+}
+
+/* The card is a schedule, not a summary: a scroll box holding one block per
+   account, each block a stack of rows whose time and amount are SEPARATE
+   elements. A card that emitted one long sentence would look identical in the
+   tree and would be exactly the regression this exists to catch. */
+const lists = collectByClass(card, c => c === 'mr-cred-list');
+if (lists.length !== 1) {
+  throw new Error('the card has no .mr-cred-list scroll box — an account list needs one container that can scroll');
+}
+const accounts = collectByClass(card, c => c === 'mr-cred-acct');
+if (accounts.length !== 1) {
+  throw new Error('the card drew ' + accounts.length + ' account blocks; the fixture has exactly one with something to say');
+}
+const acctName = textOf(collectByClass(accounts[0], c => c === 'n')[0]).join('');
+if (acctName !== 'Gumife') throw new Error('the account block is not headed by its nickname — got ' + JSON.stringify(acctName));
+const rows = collectByClass(accounts[0], c => c === 'mr-cred-row' || c === 'mr-cred-row over');
+if (rows.length !== 1) {
+  throw new Error('expected exactly one batch row inside the window, got ' + rows.length);
+}
+const timeCell = textOf(collectByClass(rows[0], c => c === 't')[0]).join('');
+const amtCell = textOf(collectByClass(rows[0], c => c === 'a')[0]).join('');
+/* Time left, amount right, and — the whole point — in two elements, so they
+   land on two edges instead of inside one wrapped sentence. */
+if (!/^\d\d-\d\d \d\d:\d\d/.test(timeCell)) {
+  throw new Error('the row does not lead with the instant — got ' + JSON.stringify(timeCell));
+}
+if (!/天|小时/.test(timeCell)) {
+  throw new Error('the row dropped the runway — got ' + JSON.stringify(timeCell));
+}
+if (amtCell !== '12.9 分') {
+  throw new Error('the row does not carry its own instant amount — got ' + JSON.stringify(amtCell));
+}
+console.log('credits card rows =', JSON.stringify([timeCell, amtCell]));
+/* The batch 9 days out is outside the 2-day window and must not be drawn: a
+   row for it would be the same overstatement as the old window total. */
+const cardText = textOf(card).join(' ');
+if (/5 分/.test(cardText)) {
+  throw new Error('the card drew a batch that expires outside the 2-day window: ' + cardText);
+}
+if (!/12\.9 分/.test(cardText)) {
+  throw new Error('the card never shows the amount that actually drops: ' + cardText);
+}
+/* The card must not restate a provider total: "17.9 分" or "12.9 分将在 2 天内"
+   in the body means the summary crept back in. */
+if (/分将在/.test(cardText)) {
+  throw new Error('the card restated a window total — the badge owns that figure, the card owns the schedule: ' + cardText);
+}
+/* The unreadable-account note survives as its own block, naming the account. */
+if (!/查不到积分/.test(cardText)) throw new Error('the card dropped the unreadable-account note');
+/* Nothing may fall back to the browser's own tooltip: that is the regression. */
+if (findNode(card, n => n.props && typeof n.props.title === 'string' && n.props.title.indexOf('过期') >= 0)) {
+  throw new Error('the card still hands its explanation to a native title=… tooltip');
+}
+/* It is interactive now (the list scrolls), so it must accept the pointer and
+   hand it back — otherwise moving the mouse toward it closes it mid-trip. */
+if (typeof card.props.onMouseEnter !== 'function' || typeof card.props.onMouseLeave !== 'function') {
+  throw new Error('the card does not keep itself open while the pointer is on it');
+}
+if (typeof titled.props.onMouseLeave !== 'function') {
+  throw new Error('the badge no longer wires onMouseLeave — it could never close');
+}
+console.log('credits card = per-account batch list, time and amount in separate cells');
 /* The quiet case (read failures only) renders as ?N, and must not be coloured
    like an imminent loss — that is what the .quiet class is for. */
 if (!/\?1\b/.test(badgeText)) {
@@ -618,6 +820,10 @@ dockFrame.slots[4] = {
   failures: [
     { id: 'trae', name: 'Trae', message: 'token expired' },
     { id: '*', name: '', message: 'registry unreachable' },
+    /* The column-budget notice. It carries no provider name and no message
+       shape the other two branches can render, so a missing branch shows the
+       raw id "*trimmed" instead of a sentence — that is what this pins. */
+    { id: '*trimmed', name: '', message: 'Trae Global、Qoder Global' },
   ],
 };
 const failTree = expand(dock[0].component(dockProps));
@@ -632,6 +838,12 @@ if (!/Trae 加载失败：token expired/.test(failText)) {
 }
 if (!/提供方列表加载失败：registry unreachable/.test(failText)) {
   throw new Error('the failed-provider-LIST warning did not render — got: ' + failText.replace(/\s+/g, ' ').slice(0, 200));
+}
+if (!/提供方太多，这一列放不下全部；没显示的：Trae Global、Qoder Global/.test(failText)) {
+  throw new Error('the column-budget notice did not render — got: ' + failText.replace(/\s+/g, ' ').slice(0, 240));
+}
+if (failText.includes('*trimmed')) {
+  throw new Error('the column-budget notice leaked its raw id into the panel');
 }
 if (!failClasses.some(c => c === 'bg warning')) {
   throw new Error('the seeded badge did not render as a toned chip');
@@ -788,11 +1000,14 @@ if (!requiredNames.includes('react-dom')) throw new Error('client must require r
 if (!requiredNames.every(n => n === 'react' || n === 'react-dom')) {
   throw new Error('unexpected dependency: ' + JSON.stringify([...new Set(requiredNames)]));
 }
+/* Three portals now: the radar popover, the credits hover card, and the card's
+   own mount. Every one of them has to leave the composer subtree, because the
+   dock's backdrop-filter makes it a containing block and a fixed-position child
+   would measure against the dock instead of the viewport. */
 const portalCount = (srcText.match(/ReactDOM\.createPortal\(/g) || []).length;
-if (portalCount !== 2) throw new Error('both popovers must be portalled; found ' + portalCount);
-if (!/ReactDOM\.createPortal\([\s\S]{0,6000}?document\.body/.test(srcText)) {
-  throw new Error('createPortal does not target document.body');
-}
-console.log('portals = both popovers mount on document.body (not the backdrop-filtered dock)');
+if (portalCount !== 3) throw new Error('every floating layer must be portalled; found ' + portalCount);
+const bodyTargets = (srcText.match(/ReactDOM\.createPortal\([\s\S]{0,6000}?document\.body/g) || []).length;
+if (bodyTargets !== 3) throw new Error('a portal does not target document.body: ' + bodyTargets + '/3');
+console.log('portals = popover + credits card all mount on document.body (not the backdrop-filtered dock)');
 
 console.log('\nOK — client half parses, registers the bypass entry on both the composer dock and the new-session row, shadows nothing, matches each row\'s baseline, loads lazily, renders closed and open.');

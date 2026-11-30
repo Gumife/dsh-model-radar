@@ -1,7 +1,7 @@
 /**
  * dsh-model-radar — Host half.
  *
- * Owns one fenced HTTP route, /radar/api, with four commands:
+ * Owns one fenced HTTP route, /radar/api, with five commands:
  *   catalog  — every provider and its advertised models, plus the session's
  *              current selection and its recent routes (folded from the log).
  *   select   — commit a model switch for one session. Primary path: the host
@@ -13,6 +13,8 @@
  *              installModelSelection(agentCtx) — which on 0.2.2 installs a
  *              pre-step "model changed" notice listener, NOT a selection ref.
  *              The appended event is the durable write; report append+notice.
+ *   modelInfo — the reasoning ladder for one route, so the effort rail is the
+ *              host's own list rather than a hardcoded guess.
  *   credits  — read the local credits-expiry snapshot (read-only, no upstream).
  *   creditsRefresh — run the report script once to rewrite that snapshot. This
  *              is the only upstream path in the plugin and only a deliberate
@@ -34,7 +36,23 @@ import { pathToFileURL } from 'node:url';
 const name = 'dsh-model-radar';
 const inject = ['webServer', 'sessions', 'connection'];
 
-const PROVIDER_LIMIT = 40;
+/* Two different budgets, deliberately separate.
+
+   PROVIDER_PROBE_LIMIT is a safety valve on one sweep — how many providers we
+   are willing to interrogate at all. PROVIDER_LIMIT is the column budget: how
+   many real (non-empty) providers the panel lists. They used to be one number
+   applied at the wrong moment (before empty providers were dropped), so
+   zero-model groups — disabled regions, derived twin routes — ate the budget
+   and pushed real providers out of the column with no trace. */
+const PROVIDER_PROBE_LIMIT = 200;
+/* Twice the real-provider ceiling on purpose. This list still contains the
+   derived twin routes that vision-router and modlens register (one extra entry
+   per wrapped provider), and the panel filters those out at paint time — so a
+   budget of 40 was really a budget of ~20 real rows, which is why a
+   late-registering provider fell off the end. 80 leaves room for the twins
+   AND every real provider, and anything beyond it is still reported rather
+   than dropped. */
+const PROVIDER_LIMIT = 80;
 const MODEL_LIMIT = 80;
 
 function firstString(...values) {
@@ -148,7 +166,7 @@ async function buildCatalog(ctx) {
      concurrently. The old loop awaited one provider at a time, so a catalog
      read cost N sequential round trips; the panel re-reads the catalog on
      every open, which made that serial cost visible as a slow first paint. */
-  const parsed = listed.slice(0, PROVIDER_LIMIT)
+  const parsed = listed.slice(0, PROVIDER_PROBE_LIMIT)
     .map(providerEntryOf)
     .filter(entry => entry !== undefined);
   const settled = await Promise.all(parsed.map(entry =>
@@ -162,6 +180,7 @@ async function buildCatalog(ctx) {
       })));
 
   const drafts = [];
+  const trimmed = [];
   parsed.forEach((entry, index) => {
     const usable = settled[index].flatMap(model => {
       const item = modelEntryOf(model);
@@ -173,10 +192,25 @@ async function buildCatalog(ctx) {
     drafts.push({ provider: entry.provider, name: entry.label, models: usable });
   });
 
+  /* The column budget applies to REAL providers only, and what it drops is
+     reported instead of vanishing. Both halves matter: budgeting before the
+     empty-provider filter let zero-model groups consume the slots and pushed
+     real providers (workbuddy among them) out silently, which is
+     indistinguishable from "the plugin is broken". */
+  const kept = drafts.length > PROVIDER_LIMIT ? drafts.slice(0, PROVIDER_LIMIT) : drafts;
+  if (drafts.length > kept.length) {
+    trimmed.push(...drafts.slice(kept.length).map(draft => draft.name || draft.provider));
+    failures.push({
+      id: '*trimmed',
+      name: '',
+      message: trimmed.join('、'),
+    });
+  }
+
   /* Fill in capacity for every model that did not declare one, across all
      providers at once. Sequential per provider would reintroduce the same
      N-times-worse latency the model sweep just lost. */
-  await Promise.all(drafts.map(draft => Promise.all(draft.models.map(model =>
+  await Promise.all(kept.map(draft => Promise.all(draft.models.map(model =>
     model.contextWindow === undefined
       ? contextWindowOf(llm, draft.provider, model.id).then((width) => {
         if (width !== undefined) model.contextWindow = width;
@@ -184,7 +218,7 @@ async function buildCatalog(ctx) {
       : undefined))));
 
   return {
-    providers: drafts.map(draft => ({ provider: draft.provider, name: draft.name, models: draft.models })),
+    providers: kept.map(draft => ({ provider: draft.provider, name: draft.name, models: draft.models })),
     failures,
   };
 }
@@ -657,11 +691,22 @@ export function apply(ctx, config) {
         }
         /* Read-only: one stat + one small file read, zero upstream traffic. */
         if (body.command === 'credits') {
-          return json(res, 200, await readCreditsSnapshot(config, body.force === true));
+          const read = await readCreditsSnapshot(config, body.force === true);
+          /* ok:false is a HANDLED failure, so it never reaches the catch below —
+             yet a corrupt or unreadable snapshot is exactly the "the panel is
+             empty, why?" case this diary exists for. Record it here or not at
+             all. */
+          if (read.ok === false) logFailure('credits', { message: read.error ?? 'snapshot unreadable', path: read.path });
+          return json(res, 200, read);
         }
         /* The only path that reaches upstream, and only on a deliberate click. */
         if (body.command === 'creditsRefresh') {
-          return json(res, 200, await refreshCreditsSnapshot(config, selfHostOf(req)));
+          const refreshed = await refreshCreditsSnapshot(config, selfHostOf(req));
+          /* A missing script, a refused spawn and a non-zero exit all come back
+             as ok:false instead of throwing. Without this line the only command
+             in the plugin that reaches upstream leaves no trace when it fails. */
+          if (refreshed.ok === false) logFailure('creditsRefresh', { message: refreshed.error ?? 'refresh failed' });
+          return json(res, 200, refreshed);
         }
         return json(res, 400, { ok: false, error: 'unknown command' });
       } catch (error) {
