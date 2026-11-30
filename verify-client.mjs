@@ -1010,4 +1010,21 @@ const bodyTargets = (srcText.match(/ReactDOM\.createPortal\([\s\S]{0,6000}?docum
 if (bodyTargets !== 3) throw new Error('a portal does not target document.body: ' + bodyTargets + '/3');
 console.log('portals = popover + credits card all mount on document.body (not the backdrop-filtered dock)');
 
+/* ── both floating boxes must measure what the code says they measure ────
+ * .mr-pop declares width:420 and .mr-cred declares width:268, and cardAnchor()
+ * computes the card's left edge from that 268. Under the default content-box
+ * the declared width EXCLUDES padding, so the real boxes were 428 and 290: the
+ * card hung 22px past the right edge it was clamped to, and the popover was
+ * 8px taller than its own max-height, which the upward-opening placement then
+ * pushed off the top of the viewport. Both were invisible in the tree-shape
+ * assertions above and only showed up in pixels. border-box makes the declared
+ * numbers the real numbers again. */
+for (const [selector, declared] of [['.mr-pop', 420], ['.mr-cred', 268]]) {
+  const block = srcText.slice(srcText.indexOf(selector + '{'), srcText.indexOf('}', srcText.indexOf(selector + '{')));
+  if (!/box-sizing\s*:\s*border-box/.test(block)) {
+    throw new Error(selector + ' lost box-sizing:border-box — its real width no longer matches the ' + declared + 'px the placement maths uses');
+  }
+}
+console.log('box model = both floating boxes are border-box, so declared width == rendered width');
+
 console.log('\nOK — client half parses, registers the bypass entry on both the composer dock and the new-session row, shadows nothing, matches each row\'s baseline, loads lazily, renders closed and open.');

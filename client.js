@@ -164,6 +164,7 @@ window.__ModuleLoader__.load({
    and the fill/backdrop come from the shared menu-surface tokens. Never
    hardcode a shadow or a colour here — light/dark both have to work. */
 .mr-pop{position:fixed;z-index:1100;display:flex;flex-direction:column;
+  box-sizing:border-box;
   width:420px;min-width:min(240px,calc(100vw - 32px));
   max-width:min(420px,calc(100vw - 32px));max-height:min(360px,calc(100vh - 96px));
   padding:4px;overflow:hidden;border:0;border-radius:var(--dsw-radius-lg);
@@ -406,7 +407,7 @@ window.__ModuleLoader__.load({
    pointer-events is auto because the list scrolls when an account has more
    batches than the card can hold; the badge delays its close so the pointer
    can travel here without the card vanishing mid-journey. */
-.mr-cred{position:fixed;z-index:1200;width:268px;max-width:calc(100vw - 16px);
+.mr-cred{position:fixed;z-index:1200;box-sizing:border-box;width:268px;max-width:calc(100vw - 16px);
   display:flex;flex-direction:column;gap:8px;padding:10px 11px;border:0;
   border-radius:var(--dsw-radius-md);pointer-events:auto;
   background:var(--dsw-specific-menu,var(--dsw-alias-bg-overlay));

@@ -398,6 +398,13 @@ ok('diary: successful requests write nothing', afterSuccess === beforeSuccess,
  * question this file exists to answer ("the button did nothing, why?") had no
  * answer for the one command that reaches upstream. */
 await rm(diaryFile, { force: true });
+/* Force the failure instead of inheriting whatever the host allows. An earlier
+   case registers a working stub script, so a refresh here SUCCEEDS on a host
+   that permits spawning and FAILS only where spawning is refused — the test
+   would then assert different things on different machines, which is exactly
+   what a contract test must not do. Dropping the registration makes the
+   "no script" path deterministic everywhere. */
+await rm(join(credDir, 'source.json'), { force: true });
 const unscripted = await call({ body: { command: 'creditsRefresh' } });
 const handledLines = await readDiary();
 ok('diary: creditsRefresh failure is answered, not thrown', unscripted.status === 200 && unscripted.body.ok === false,
