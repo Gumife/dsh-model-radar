@@ -1027,4 +1027,38 @@ for (const [selector, declared] of [['.mr-pop', 420], ['.mr-cred', 268]]) {
 }
 console.log('box model = both floating boxes are border-box, so declared width == rendered width');
 
+/* ── motion tokens: declared once per layer, never a hardcoded curve ──────
+ * Two things go wrong quietly here and both are worth a contract:
+ *   1. The curves are declared on .mr-root, but BOTH floating layers are
+ *      portalled to document.body and are therefore not its descendants. A
+ *      custom property does not cross that boundary, so every var(--mr-ease)
+ *      inside .mr-pop/.mr-cred would silently fall back to the default —
+ *      animation still runs, just with the wrong curve, which is invisible in
+ *      any structural assertion. Hence: each floating layer must declare them.
+ *   2. prefers-reduced-motion is deliberately NOT used anywhere. Windows'
+ *      "Adjust for best performance" clears the machine-wide flag it reads,
+ *      which would freeze this panel for every user on such a machine — the
+ *      plugin has its own motion switch instead (MOTION_KEY). A media query
+ *      creeping back in would re-break exactly that.
+ */
+for (const selector of ['.mr-root', '.mr-pop', '.mr-cred']) {
+  const at = srcText.indexOf(selector + '{');
+  if (at < 0) throw new Error('missing ' + selector);
+  const block = srcText.slice(at, srcText.indexOf('}', at));
+  if (!/--mr-ease\s*:/.test(block)) {
+    throw new Error(selector + ' does not declare --mr-ease; any var(--mr-ease) inside it silently falls back'
+      + (selector === '.mr-root' ? '' : ' — this layer is portalled out of .mr-root, so it cannot inherit'));
+  }
+}
+/* Match the RULE, not the phrase. The source deliberately MENTIONS
+   prefers-reduced-motion twice, in comments explaining why it is not used, and
+   a phrase-level grep cannot tell an explanation from a regression. */
+if (/@media[^{]*prefers-reduced-motion/.test(srcText.replace(/\n/g, ' '))) {
+  throw new Error('a @media (prefers-reduced-motion) rule came back — it reads a machine-wide Windows flag and must stay replaced by the plugin\'s own motion switch');
+}
+if (!/\.mr-pill:active\{[^}]*scale/.test(srcText.replace(/\n/g, ''))) {
+  throw new Error('the pill lost its :active press state — a click would have no immediate feedback');
+}
+console.log('motion = elastic + monotone curves declared per layer, press state present, no reduced-motion trap');
+
 console.log('\nOK — client half parses, registers the bypass entry on both the composer dock and the new-session row, shadows nothing, matches each row\'s baseline, loads lazily, renders closed and open.');

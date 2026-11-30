@@ -111,7 +111,19 @@ window.__ModuleLoader__.load({
    defaults to min-width:auto + flex-shrink:1, so without flex:none this entry
    is the one that gets squeezed to zero width once the row is full — the
    occupant still shows up in the Slot tree as active, but nothing paints. */
-.mr-root{position:relative;display:inline-flex;flex:none;font-size:13px;color:var(--dsw-alias-label-primary)}
+/* Two curves, borrowed as design tokens rather than retyped per rule.
+   --mr-spring overshoots (1.45 on the control points) so a released control
+   settles with a little life; --mr-ease is the monotone one, for anything whose
+   motion is carrying information (a panel opening, a bar filling) where an
+   overshoot would read as a wrong value that corrected itself.
+   Durations are separate: press is fast enough to feel caused by the finger,
+   release is slow enough to be seen. */
+.mr-root{position:relative;display:inline-flex;flex:none;font-size:13px;
+  color:var(--dsw-alias-label-primary);
+  --mr-spring:cubic-bezier(.3,1.45,.5,1);
+  --mr-ease:cubic-bezier(.16,1,.3,1);
+  --mr-press:90ms;
+  --mr-release:280ms}
 
 /* Dock pill: the bypass entry point. This row sits on a 22px baseline, not the
    28px of the input bar above it: the shipped ContextMeter next to us is
@@ -143,6 +155,13 @@ window.__ModuleLoader__.load({
 .mr-pill .txt{flex:none;white-space:nowrap}
 .mr-pill .chev{flex:none;width:10px;height:10px;stroke:currentColor;fill:none;stroke-width:2;
   color:var(--dsw-alias-label-caption,var(--dsw-alias-label-secondary));transition:transform .12s}
+/* The press state is the cheapest honest feedback a control can give: it
+   confirms the pointer landed on THIS control before anything async happens.
+   Press is fast (90ms) and the release rides the spring, so a click feels
+   answered rather than merely detected. */
+.mr-pill{transition:background .18s var(--mr-ease),color .18s var(--mr-ease),
+  scale var(--mr-release) var(--mr-spring)}
+.mr-pill:active{scale:.96;transition-duration:var(--mr-press)}
 .mr-pill[aria-expanded="true"] .chev{transform:rotate(180deg)}
 
 /* Seat trigger (only used when REGISTER_SEAT is flipped on). Same metrics. */
@@ -163,8 +182,18 @@ window.__ModuleLoader__.load({
    (its stroke colour is pinned to border-l1 exactly as the shipped menu does),
    and the fill/backdrop come from the shared menu-surface tokens. Never
    hardcode a shadow or a colour here — light/dark both have to work. */
+/* The curves live here as well as on .mr-root: both floating layers are
+   portalled to document.body, so they are NOT descendants of .mr-root and a
+   custom property declared there does not reach them. Redeclaring keeps the
+   token honest instead of silently falling back to the default in every var(). */
 .mr-pop{position:fixed;z-index:1100;display:flex;flex-direction:column;
   box-sizing:border-box;
+  --mr-spring:cubic-bezier(.3,1.45,.5,1);
+  --mr-ease:cubic-bezier(.16,1,.3,1);
+  --mr-press:90ms;
+  --mr-release:280ms;
+  animation:mr-pop-in 160ms var(--mr-ease);
+  transform-origin:bottom center;
   width:420px;min-width:min(240px,calc(100vw - 32px));
   max-width:min(420px,calc(100vw - 32px));max-height:min(360px,calc(100vh - 96px));
   padding:4px;overflow:hidden;border:0;border-radius:var(--dsw-radius-lg);
@@ -206,7 +235,8 @@ window.__ModuleLoader__.load({
    It inherits the section colour deliberately — opacity would stack alpha on
    an already-muted token and drop it back under 4.5:1. */
 .mr-sec.sub{padding-top:0;text-transform:none;letter-spacing:0;font-size:11px}
-.mr-prov,.mr-model{display:flex;align-items:center;gap:6px;width:100%;background:none;
+.mr-prov,.mr-model{transition:background .14s var(--mr-ease,ease),color .14s var(--mr-ease,ease);
+  display:flex;align-items:center;gap:6px;width:100%;background:none;
   border:1px solid transparent;border-radius:var(--dsw-radius-md);min-height:34px;padding:5px 7px;
   color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
 .mr-prov{font-size:13px;line-height:20px}
@@ -407,7 +437,16 @@ window.__ModuleLoader__.load({
    pointer-events is auto because the list scrolls when an account has more
    batches than the card can hold; the badge delays its close so the pointer
    can travel here without the card vanishing mid-journey. */
+/* Opens with the same monotone curve as the panel: a hover card that bounced
+   would read as unsettled for as long as it bounced. */
+@keyframes mr-pop-in{from{opacity:0;scale:.97}to{opacity:1;scale:1}}
 .mr-cred{position:fixed;z-index:1200;box-sizing:border-box;width:268px;max-width:calc(100vw - 16px);
+  --mr-ease:cubic-bezier(.16,1,.3,1);
+  animation:mr-card-in 130ms var(--mr-ease);
+  transform-origin:bottom center;
+  --mr-spring:cubic-bezier(.3,1.45,.5,1);
+  --mr-press:90ms;
+  --mr-release:280ms;
   display:flex;flex-direction:column;gap:8px;padding:10px 11px;border:0;
   border-radius:var(--dsw-radius-md);pointer-events:auto;
   background:var(--dsw-specific-menu,var(--dsw-alias-bg-overlay));
@@ -415,6 +454,7 @@ window.__ModuleLoader__.load({
   --dsw-elevation-stroke-color:var(--dsw-alias-border-l1);
   box-shadow:var(--dsw-elevation-prominent);
   color:var(--dsw-alias-label-primary);font-size:12px;line-height:17px}
+@keyframes mr-card-in{from{opacity:0;scale:.96}to{opacity:1;scale:1}}
 .mr-cred-hd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;
   font-size:11px;line-height:15px;letter-spacing:.04em;
   color:var(--dsw-alias-label-secondary)}
@@ -471,6 +511,14 @@ window.__ModuleLoader__.load({
 .mr-refresh:hover:not(:disabled){color:var(--dsw-alias-label-primary);
   background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2))}
 .mr-refresh:disabled{opacity:.55;cursor:default}
+.mr-refresh{transition:background .18s var(--mr-ease),color .18s var(--mr-ease),
+  scale var(--mr-release) var(--mr-spring)}
+.mr-refresh:active:not(:disabled){scale:.94;transition-duration:var(--mr-press)}
+/* While a refresh is in flight the button says so; a slow pulsing opacity makes
+   "still working" visible without animating the label itself (which would
+   reflow the footer on every cycle). */
+.mr-refresh:disabled{animation:mr-breathe 1.4s var(--mr-ease) infinite}
+@keyframes mr-breathe{0%,100%{opacity:.55}50%{opacity:.85}}
 `;
 
     /* Host Tag tones we have a palette for. Anything else falls back to the
