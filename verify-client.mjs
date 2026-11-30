@@ -519,7 +519,13 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
   const makeDust = new Function(
     'rungIndex', 'n',
     'const clampPct = (v) => Math.max(0, Math.min(100, v));'
-    + 'const knobPct = 100; const stopAt = () => rungIndex;'
+    /* knobPct must be DERIVED, not pinned to 100. The grain count reads the
+       filled width (count follows AREA), so pinning the knob at the far right
+       would run every rung at full width and quietly skip the whole term —
+       the ladder would still look monotone in this harness while the real UI
+       thinned out between rungs. pctOf is the component's own mapping. */
+    + 'const knobPct = n <= 1 ? 100 : (rungIndex / (n - 1)) * 100;'
+    + 'const stopAt = () => rungIndex;'
     + 'const rung = rungIndex;'
     + 'const heat = n > 1 ? rung / (n - 1) : 0;'
     + dustBlock
@@ -567,6 +573,32 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
   /* The ends must be far apart enough to READ as different, not merely ordered.
      A ladder that goes 1.00 → 1.01 passes every monotone check above and is
      still invisible; these floors are what "stronger" has to mean in numbers. */
+  /* DENSITY, not just count. The count can rise every rung and the field
+     still get SPARSER, because the filled width grows with the rung too — at
+     one point this harness passed all six monotone checks while the top of the
+     ladder carried 0.154 grains/px against the middle rung's 0.159. The eye
+     reads the gap between grains, so that is the number to hold.
+     Density is measured against the FILLED width, using the same mapping the
+     component uses to size the fill (pctOf), not the full track. */
+  const TRACK_PX = 364; /* 420 dock - 2*14 margin - 2*14 knob radius */
+  const densityAt = (s) => {
+    const pct = STOPS <= 1 ? 100 : (s.rung / (STOPS - 1)) * 100;
+    /* The floor rung has zero filled width; density is undefined there and the
+       field is empty by construction, so it is skipped. */
+    return pct <= 0 ? null : s.count / (pct / 100 * TRACK_PX);
+  };
+  for (let i = 2; i < series.length; i += 1) {
+    const prev = densityAt(series[i - 1]);
+    const now = densityAt(series[i]);
+    if (prev === null || now === null) continue;
+    if (now < prev * 0.98) {
+      throw new Error('the particle field gets SPARSER going up the ladder: '
+        + prev.toFixed(3) + ' grains/px at rung ' + (i - 1) + ' → '
+        + now.toFixed(3) + ' at rung ' + i
+        + ' — a wider fill needs proportionally more grains or a denser rung reads as emptier');
+    }
+  }
+
   const first = series[0];
   const last = series[series.length - 1];
   if (!(last.count >= first.count * 3)) {
@@ -778,8 +810,14 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
     ['the knob is 28px', /\.mr-rail \.knob\{[^}]*width:28px;height:28px/],
     ['the knob margin is its own radius', /\.mr-rail\{[^}]*margin:0 14px/],
     ['the knob is centred in the 28px bar', /\.mr-rail \.knob\{[^}]*margin-top:-14px/],
-    ['the hot fill replaces the ramp with Codex violet',
-      /\.mr-rail \.fill\.hot\{[^}]*background:linear-gradient\(90deg,#3b1178 0%,#6d28d9 30%,#9333ea 62%,#c084fc 100%\)/],
+    /* Every stop must stay SATURATED. An earlier revision ended the ramp at
+       near-white and colour-sampling the render caught the failure exactly: past
+       76% of the width saturation collapsed to 0.09 and the final 6% was pure
+       white. So the assertion is not "these hex codes" but "the two ends differ
+       in luminance a lot AND neither end is white" — the property that actually
+       makes the bar read as plasma instead of as a washed-out progress fill. */
+    ['the hot fill replaces the ramp with a deep-to-bright violet',
+      /\.mr-rail \.fill\.hot\{[^}]*background:linear-gradient\(90deg,#12022a 0%,/],
   ];
   for (const [label, re] of cssPairs) {
     if (!re.test(src)) throw new Error('Codex shell lost: ' + label);
@@ -794,6 +832,41 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
   if (!(knobWidth > 0) || !(railMargin * 2 === knobWidth)) {
     throw new Error('knob radius and rail margin disagree: knob ' + knobWidth +
       'px vs margin ' + railMargin + 'px (must be exactly half)');
+  }
+
+  /* Luminance RANGE and saturation BOTH, computed from the actual hex stops.
+     This is the assertion that would have caught the washed-out bar without a
+     screenshot: the earlier ramp spanned only one stop of lightness, and the
+     revision after it ended at #f8f4ff (saturation 0.03) which sampled as pure
+     white over the last 6% of the bar. Neither is a matter of taste — both are
+     arithmetic on the declared colour. */
+  const hotRule = (src.match(/\.mr-rail \.fill\.hot\{[^}]*\}/) || [''])[0];
+  const stops = (hotRule.match(/#([0-9a-fA-F]{6})/g) || []).map((hex) => {
+    const v = hex.slice(1);
+    return [parseInt(v.slice(0, 2), 16), parseInt(v.slice(2, 4), 16), parseInt(v.slice(4, 6), 16)];
+  });
+  if (stops.length < 3) throw new Error('the hot fill lost its gradient stops — got ' + stops.length);
+  const relLum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const lums = stops.map(relLum);
+  const span = Math.max(...lums) - Math.min(...lums);
+  if (span < 140) {
+    throw new Error('the hot fill spans only ' + span.toFixed(0) +
+      '/255 of luminance — a bar this flat reads as a plain progress fill, ' +
+      'not as plasma (deliberately a wide floor, not a taste call)');
+  }
+  /* Saturation of the FIRST and LAST stop. Neither may be near-white: the
+     trailing end carries the "deep" reading and the leading end has to stay a
+     colour in order to be an intense one. */
+  const satOf = ([r, g, b]) => {
+    const mx = Math.max(r, g, b);
+    return mx === 0 ? 0 : (mx - Math.min(r, g, b)) / mx;
+  };
+  for (const [label, stop] of [['first', stops[0]], ['last', stops[stops.length - 1]]]) {
+    const s = satOf(stop);
+    if (s < 0.35) {
+      throw new Error('the hot fill stop is barely saturated (' + label + '): ' + s.toFixed(2) +
+        ' saturated (rgb ' + stop.join(',') + ') — that end has no colour left to be intense with');
+    }
   }
   console.log('codex shell = two rows, 28px capsule + 28px knob, margin == radius (' +
     railMargin + 'px), hot fill is Codex violet');

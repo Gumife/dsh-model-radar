@@ -136,7 +136,14 @@ const catalog = {
     { provider: 'qoder', model: 'qfmodel' },
   ],
 };
-const efforts = { list: [{ id: 'low', name: '低' }, { id: 'medium', name: '中' }, { id: 'high', name: '高' }], currentEffort: 'high' };
+/* EFFORT_INDEX lets the same build render any rung, so the five-stop ladder can
+   be inspected as real component output instead of by injecting styles into a
+   frozen snapshot. Injecting the width only moves the fill — the grain count,
+   size and glow are computed from the rung inside React and stay frozen, which
+   made a DOM-poked screenshot disagree with the shipped behaviour. */
+const EFFORT_STOPS = ['low', 'medium', 'high'];
+const effortIndex = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Number(process.env.EFFORT_INDEX || (EFFORT_STOPS.length - 1))));
+const efforts = { list: [{ id: 'low', name: '低' }, { id: 'medium', name: '中' }, { id: 'high', name: '高' }], currentEffort: EFFORT_STOPS[effortIndex] };
 
 /* A credits snapshot in the exact shape the host returns, so the preview shows
    real badge widths inside the real 196px column. Figures are the ones this

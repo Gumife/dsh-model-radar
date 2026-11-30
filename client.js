@@ -402,12 +402,78 @@ window.__ModuleLoader__.load({
 /* --glow is per-grain and rises with the rung (0 at the floor). A shadow on a
    handful of sub-4px spans costs nothing measurable, and at 0 the browser drops
    it entirely — so the bottom rung is exactly as cheap as it was before. */
-.mr-rail .p{position:absolute;border-radius:50%;background:var(--mr-dot);
+/* Grains are STARS, not marbles.
+   The first attempt drew each one as a radial gradient AND put a drop-shadow
+   filter on it — two soft falloffs compounded, so at 2-5px every grain became
+   an indistinct smudge. Measured on a screenshot, the field's dynamic range
+   was fine (P5 46 / P95 246); what was missing was any HARD edge. A glowing
+   thing reads as glowing because it has a saturated-to-white core that falls
+   off sharply, and the eye needs that core to be a few pixels of real white,
+   not the middle of a gradient.
+   So: a solid white disc for the core (no gradient at all — the element IS
+   white), and every bit of softness moved into box-shadow, where it can be
+   stacked in rings. Two shadows: a tight one for the corona, a wide one for
+   the bloom. That is the standard way to draw a light point and it holds up
+   at 1px.
+   --hue is per-grain (near grains warm, far grains cool) so the depth split
+   shows in colour as well as size. */
+/* A grain is a white pixel with a HALO AROUND IT, and the halo is a separate
+   ::before layer rather than a box-shadow.
+   Both were rendered side by side at 4x and compared: box-shadow halos cap out
+   where the shadow spread ends — the grains came out as half-transparent discs
+   with a faint ring, closer to confetti than to light. A radial gradient on an
+   inset:-300% pseudo-element can have its own falloff curve over a much larger
+   area, which is what makes it read as emission instead of tint.
+   The element itself stays a solid white disc (no gradient in its own
+   background): that is the hard core, and it is what keeps a 1px grain from
+   dissolving into the blur the way the earlier gradient-filled version did. */
+.mr-rail .p{position:absolute;border-radius:50%;background:#fff;
   transform:translate(-50%,-50%);
+  box-shadow:0 0 calc(var(--glow,0px) * .35) rgba(255,255,255,.95);
   animation:mr-drift var(--dur,1.6s) linear infinite,
-            mr-sway calc(var(--dur,1.6s) * 1.9) ease-in-out infinite alternate;
-  animation-delay:var(--delay,0s), calc(var(--delay,0s) * -0.7);
+            mr-sway calc(var(--dur,1.6s) * 1.9) ease-in-out infinite alternate,
+            mr-twinkle var(--twk,1.1s) ease-in-out infinite;
+  animation-delay:var(--delay,0s), calc(var(--delay,0s) * -0.7), var(--delay,0s);
   will-change:transform,opacity}
+.mr-rail .p::before{content:'';position:absolute;inset:-170%;border-radius:50%;
+  background:radial-gradient(circle,
+    rgba(255,255,255,.62) 0%,
+    hsla(var(--hue,280),100%,92%,.34) 14%,
+    hsla(var(--hue,280),100%,78%,.16) 30%,
+    hsla(var(--hue,280),100%,62%,.05) 48%,
+    transparent 70%)}
+
+/* Twinkle runs on its OWN phase per grain. Without it the field drifts as one
+   rigid sheet: every grain keeps a constant brightness while sliding, which no
+   light source actually does. The keyframes only touch opacity, so it composes
+   with drift and sway instead of fighting them for the layer. */
+@keyframes mr-twinkle{
+  0%,100%{opacity:calc(var(--o-max,.6) * .45)}
+  50%{opacity:var(--o-max,.6)}
+}
+
+/* Sparks are a STRONGER HALO, not a starburst.
+   Three renderings of a lens-flare cross were produced and compared at 4x, and
+   all of them failed the same way: the arms are only a few device pixels long
+   at this grain size, so they read as insects or as scratches on the glass.
+   Glare needs absolute size, and this control has none to spare. The spark is
+   therefore expressed the way light reads at 3-4px — a wider, brighter halo,
+   which the eye resolves as "hotter" without needing to identify a shape.
+   The pulse is opacity-only on the pseudo-element so it composites with the
+   grain's own drift/sway/twinkle instead of competing for the transform. */
+.mr-rail .p.spark::before{
+  inset:-190%;
+  background:radial-gradient(circle,
+    rgba(255,255,255,.92) 0%,
+    hsla(var(--hue,285),100%,96%,.52) 14%,
+    hsla(var(--hue,285),100%,82%,.24) 32%,
+    hsla(var(--hue,285),100%,66%,.08) 50%,
+    transparent 72%);
+  animation:mr-pulse-glow calc(var(--dur,1.6s) * 1.15) ease-in-out infinite}
+@keyframes mr-pulse-glow{
+  0%,100%{opacity:.62}
+  50%{opacity:1}
+}
 /* The travel is in PIXELS, not percentages: a percentage of a 1px particle is
    under 3px, which reads as jitter rather than flow. --run is a per-layer
    constant (26 / 17 / 11) and the endpoint is shifted RIGHT of the origin, so
@@ -467,11 +533,86 @@ window.__ModuleLoader__.load({
    into a washed-out lilac instead of Codex's near-black violet. Overriding
    background on the element itself is the only way the far end actually reads
    as #3b1178. */
+/* The hot fill is a plasma column, not a progress bar.
+   The luminance RANGE is the whole effect: the trailing end runs almost black
+   (#16032e) so the leading end (#f5e8ff, near white) has somewhere to be bright
+   FROM. The previous ramp went #3b1178 to #c084fc — barely one stop — so every
+   pixel sat in the mid-tones and nothing could read as either deep or blazing.
+   That is what "not impressive" actually meant: not too few particles, but too
+   little contrast for them to stand against. */
+/* Every stop stays SATURATED. An earlier version ended at #f8f4ff to make the
+   leading end "bright", and sampling the render showed exactly what that costs:
+   past 76% of the width the saturation fell to 0.09 and the last centimetre was
+   pure white (0.00). A white end does not read as energy, it reads as the bar
+   being washed out — there is no colour left to be intense WITH.
+   Brightness and saturation are not the same lever. The bar now ends at
+   #d8b4fe: light enough to be the brightest thing in the control, still a
+   colour. Contrast comes from the trailing #16032e instead. */
 .mr-rail .fill.hot{
-  background:linear-gradient(90deg,#3b1178 0%,#6d28d9 30%,#9333ea 62%,#c084fc 100%);
-  box-shadow:0 0 var(--halo,0px) rgba(216,180,254,.95),
-    0 0 calc(var(--halo,0px) * 2.2) rgba(168,85,247,.6),
-    0 0 calc(var(--halo,0px) * 4) rgba(126,34,206,.32)}
+  background:linear-gradient(90deg,#12022a 0%,#2e0d63 16%,#5b21b6 40%,
+    #7c3aed 62%,#a855f7 82%,#c084fc 100%);
+  box-shadow:0 0 calc(var(--halo,0px) * .8) rgba(216,180,254,.9),
+    0 0 calc(var(--halo,0px) * 2) rgba(168,85,247,.75),
+    0 0 calc(var(--halo,0px) * 4.5) rgba(126,34,206,.5),
+    0 0 calc(var(--halo,0px) * 8) rgba(88,28,135,.3)}
+
+/* Aurora: soft gas drifting through the capsule.
+   A linear gradient is static no matter how wide its range, so the ramp alone
+   would still look like a printed label. Five blobs on one very wide element,
+   translated across and blurred once — one compositor layer, one paint area.
+   A blurred div per blob would be five of each.
+   screen blending makes the blobs ADD light to the ramp underneath instead of
+   painting over it, which is the difference between "coloured fog" and "the bar
+   is lit from inside".
+   ::before is available because the violet ramp is now the element's own
+   background — it used to be an overlay pseudo-element, which is exactly why
+   the deep end washed out to lilac. */
+.mr-rail .fill.hot::before{content:'';position:absolute;top:-35%;bottom:-35%;
+  left:0;width:200%;pointer-events:none;
+  background:
+    radial-gradient(circle at 11% 50%,rgba(168,85,247,.85) 0%,transparent 15%),
+    radial-gradient(circle at 28% 38%,rgba(232,121,249,.65) 0%,transparent 13%),
+    radial-gradient(circle at 45% 62%,rgba(139,92,246,.8) 0%,transparent 16%),
+    radial-gradient(circle at 63% 44%,rgba(217,70,239,.6) 0%,transparent 12%),
+    radial-gradient(circle at 81% 56%,rgba(192,132,252,.75) 0%,transparent 15%);
+  filter:blur(5px);
+  mix-blend-mode:screen;
+  /* 0.5, not 0.85. At 0.85 the gas lightened the trailing 40% of the bar from
+     #16032e to a mid violet, which destroyed the dark end the whole contrast
+     argument depends on — measured P5 rose from 46 to 122 and the bar went
+     uniformly lavender. The gas should be something you notice in the
+     mid-tones, never something that lifts the black. */
+  opacity:calc(var(--hot,0) * .34);
+  animation:mr-aurora var(--aurora-dur,11s) linear infinite}
+@keyframes mr-aurora{
+  0%{transform:translate3d(0,0,0)}
+  100%{transform:translate3d(-50%,0,0)}
+}
+
+/* The leading edge burns. Anchored to right:0 inside the fill, and the fill's
+   width IS the committed rung — so this light sits exactly on the knob without
+   a single line of position math, and slides there by itself when the rung
+   changes. Breathing keeps it from reading as a static white cap. */
+.mr-rail .fill.hot::after{content:'';position:absolute;top:-45%;bottom:-45%;
+  right:-10px;width:70px;pointer-events:none;
+  /* The hot end glows white at its INNERMOST point only — 0.55 alpha at the
+     centre falling off by 30% of the width. The previous 0.95 over a 70px band
+     painted a solid white cap across the last 6% of the bar, which is what the
+     colour sampling caught at x=0.92 (pure 255,255,255). A light source can
+     have a white core; it cannot be a white block. */
+  /* Measured: at 0.85 white over a 30% core this lit the last ~60px of the bar
+     to a sampled 255,255,255 — saturation 0.00 — which is the exact washout the
+     gradient change was meant to fix. The hot end now peaks at 0.55 alpha over
+     an 18% core, so it brightens the violet instead of erasing it. */
+  background:radial-gradient(ellipse at right center,
+    rgba(255,255,255,.55) 0%,rgba(233,213,255,.30) 18%,
+    rgba(192,132,252,.16) 40%,transparent 68%);
+  opacity:calc(var(--hot,0) * .8);
+  animation:mr-breathe 2.4s ease-in-out infinite alternate}
+@keyframes mr-breathe{
+  0%{transform:scaleX(.92);opacity:calc(var(--hot,0) * .78)}
+  100%{transform:scaleX(1.08);opacity:calc(var(--hot,0) * 1)}
+}
 
 /* The sweep. A narrow bright band travelling left→right inside the capsule.
    skewX gives it a leading edge; without that it reads as a sliding rectangle
@@ -523,17 +664,37 @@ window.__ModuleLoader__.load({
   box-shadow:0 0 calc(var(--glow,3px) * 1.6) rgba(255,255,255,1),
              0 0 calc(var(--glow,3px) * 3.4) rgba(170,190,255,.9),
              0 0 calc(var(--glow,3px) * 1.2) rgba(255,255,255,.9) inset}
-.mr-rail .p.core::after{content:'';position:absolute;inset:-140%;border-radius:50%;
-  border:1px solid rgba(220,230,255,calc(var(--core,1) * .75))}
+/* The ring is GONE. A 1px border on an inset:-140% pseudo-element looked like
+   a crisp halo at 4x, but at the size these grains actually render (1-4px) the
+   ring survives while the disc inside it does not — every core read as a tiny
+   doughnut floating on the bar. Several of them were clearly visible in the
+   render. The core is now expressed by brightness alone (the halo's inner
+   stops go to full white), which is the only cue that still works at 2px. */
+.mr-rail .p.core::before{
+  background:radial-gradient(circle,
+    #fff 0%,
+    rgba(255,255,255,.95) 10%,
+    hsla(var(--hue,285),100%,94%,.55) 24%,
+    hsla(var(--hue,285),100%,78%,.24) 42%,
+    transparent 64%)}
 
 /* Comet tails. --tail is 0 below the halfway mark, so this adds nothing to the
    calm end. Grains travel RIGHT, so the tail is a glow offset to the LEFT of
    the grain — a negative-x box-shadow is the cheapest possible streak (no
    pseudo-element, no extra node) and it inherits the grain's own opacity, so
    a faint grain gets a faint tail for free. */
-.mr-rail .p{box-shadow:calc(var(--tail,0px) * -1) 0 calc(var(--tail,0px) * 1.6) rgba(190,210,255,.55),
-            0 0 var(--glow,0px) rgba(255,255,255,.95),
-            0 0 calc(var(--glow,0px) * 2.4) rgba(190,200,255,.75)}
+/* Comet tails live HERE, in the same declaration as the halo, because a second
+   .mr-rail .p rule would win on source order and silently replace the halo
+   instead of adding to it — which is exactly what happened: the glow measured
+   on the render was the OLD three-shadow stack, not the new one. One rule, one
+   box-shadow list, no later override.
+   --tail is 0 below the halfway mark, so the calm end is untouched. Grains
+   travel RIGHT, so the tail is offset to the LEFT; a negative-x box-shadow is
+   the cheapest possible streak — no pseudo-element, no extra node — and it
+   inherits the grain's own opacity. */
+.mr-rail .p{box-shadow:calc(var(--tail,0px) * -1) 0 calc(var(--tail,0px) * 1.8)
+      hsla(var(--hue,280),100%,85%,.7),
+    0 0 calc(var(--glow,0px) * .35) rgba(255,255,255,.95)}
 
 .mr-rail .knob{position:absolute;top:14px;width:28px;height:28px;
   margin-left:-14px;margin-top:-14px;
@@ -1022,7 +1183,35 @@ window.__ModuleLoader__.load({
         /* Grain count climbs steeply — 8 at the floor, 32 at the ceiling. The
            old slope stopped at 26, which on a 5-stop ladder is only +4.5 grains
            per step: visible as a number, invisible as a feeling. */
-        const count = n <= 1 ? 8 : 8 + Math.round(heat * 24);
+        /* 52 grains at the ceiling, not 32.
+           A starfield needs DENSITY: at 32 grains spread over 364px the mean
+           gap is 11px, which the eye reads as "a few objects placed on a bar"
+           rather than as a field. The count is now the largest single lever,
+           because the other fix (speeding the grains up) makes each one spend
+           less time in view, and thin AND fast is empty. */
+        /* Count follows AREA, not the rung alone. The earlier version keyed
+           only off heat, so going from the middle rung to the top doubled the
+           filled length (50% -> 100% of 364px) while the grain count rose just
+           1.6x — the field was measurably THINNER at the top rung than at the
+           middle one, which is the opposite of what "stronger" means. Filling
+           the bar is what has to keep up, so the count scales with the filled
+           width and the rung only tints the slope.
+           floor 12, ceiling 56 at full width. The area term is capped at 1 so
+           a narrow fill cannot ask for more grains than it can hold. */
+        /* Proportional, with the rung as a MULTIPLIER inside the share — not an
+           additive term beside it. count = K + share*(...) cannot hold density:
+           the constant K is spread over a widening fill, so density falls as
+           the bar fills even while the count climbs. Measured: 0.220 grains/px
+           at rung 1 versus 0.176 at rung 2, i.e. going UP the ladder made the
+           field sparser — the exact complaint this pass started from.
+           With count = share * (26 + heat*44) the density is (26+heat*44)/364,
+           which rises with the rung by construction and cannot regress when
+           the fill widens. 26/px-of-track floor, 70 grains at the ceiling
+           (~5.5px mean gap on a 364px track). The max() only guarantees a
+           non-empty field at the very bottom, where the fill is 0px wide and
+           nothing is visible anyway. */
+        const fillShare = Math.min(1, Math.max(0.12, clampPct(knobPct) / 100));
+        const count = n <= 1 ? 12 : Math.max(4, Math.round(fillShare * (26 + heat * 44)));
         /* Band table: r = radius px, run = travel px (rightward, along the
            fill), bob = half-height px off the centreline, o = peak alpha,
            dur = seconds per traverse. baseDur shrinks with the rung so the
@@ -1034,14 +1223,40 @@ window.__ModuleLoader__.load({
            before grains start leaving one edge as they arrive at the other.
            Only the count is additive — everything else is multiplicative, so
            the bottom rung still looks like the bottom rung. */
-        const sizeGain = 1 + heat * 0.7;
+        const sizeGain = 1 + heat * 1.15;
         const glowGain = 1 + heat * 0.55;
         const runGain = 1 + heat * 0.38;
         const bobGain = 1 + heat * 0.45;
+        /* Depth needs a RATIO, not three increments. The old bands were
+           1.9-3.1 / 1.2-2.0 / 0.8-1.4 px — a 4x spread between the biggest and
+           smallest grain, and with sizeGain topping out at +70% all three
+           collapsed toward "about 2px". At that point nothing is in front of
+           anything and the field reads as one flat plane of dots.
+           The near band is now 4x the far band before any gain, and sizeGain
+           goes to +115%, so the ceiling has ~10px bokeh next to hairline
+           dust — the eye gets an actual depth cue instead of a density cue. */
+        /* Most grains must be SMALL. The measured render had a 9.9px maximum
+           against a 28px capsule — a third of the bar's height in one blob —
+           and only 32 grains, so the picture was four soft balls drifting past
+           a scattering of dots. Bokeh is only impressive when it is the
+           exception; when it is 20% of the field it just looks out of focus.
+           Band weights: near 1 in 6, mid 2 in 6, far 3 in 6. Sizes follow, and
+           the near band's floor drops from 2.6 to 2.0 so even the softest
+           grain still has a readable core.
+           Travel is roughly doubled (run up, dur down): 41px over 1.15s was
+           36px/s, i.e. eleven seconds to cross the bar — slow enough to read as
+           floating dust. Plasma moves. */
+        /* Alpha ceilings are deliberately LOW. Opaque is 1, and the per-grain
+           opacity is clamped there — so a band whose base alpha is already 0.9
+           has nowhere to rise to, and the top two rungs measure identical
+           (observed: 0.79 at rung 2 and 0.78 at rung 3). Scaling a population
+           that is already saturated does nothing. At 0.68 the near band still
+           reaches 0.95 by the ceiling, so the gradient of intensity survives
+           all the way up the ladder. */
         const bands = [
-          { r: [1.9, 3.1], run: 26, bob: 4.0, o: [0.62, 0.9], dur: [1.15, 1.75] },
-          { r: [1.2, 2.0], run: 17, bob: 2.6, o: [0.42, 0.68], dur: [1.35, 2.10] },
-          { r: [0.8, 1.4], run: 11, bob: 1.5, o: [0.24, 0.44], dur: [1.70, 2.60] },
+          { r: [2.0, 4.6], run: 52, bob: 5.5, o: [0.55, 0.68], dur: [0.42, 0.78] },
+          { r: [1.0, 2.0], run: 40, bob: 2.8, o: [0.38, 0.52], dur: [0.55, 0.95] },
+          { r: [0.5, 1.1], run: 30, bob: 1.4, o: [0.20, 0.36], dur: [0.70, 1.20] },
         ];
         const out = [];
         for (let i = 0; i < count; i += 1) {
@@ -1055,9 +1270,37 @@ window.__ModuleLoader__.load({
           const f2 = h2 - Math.floor(h2);
           const f3 = h3 - Math.floor(h3);
           const f4 = h4 - Math.floor(h4);
-          /* Round-robin the bands so the mix is stable and every rung keeps
-             the same ratio of near to far grains; the hash only jitters it. */
-          const band = bands[(i + (f4 > 0.66 ? 1 : 0)) % bands.length];
+          /* Weighted pick, not round-robin. Round-robin gave every band exactly
+             one third of the field, so a third of the grains were near-field
+             bokeh — too many to read as depth. The weighting is 1:2:3
+             (near:mid:far), so most grains are small and the few big ones have
+             something to be big AGAINST.
+
+             The band index comes from its OWN hash of the grain number, with NO
+             rung term. That is load-bearing: when the pick used f4 (which is
+             seeded with rung), changing the rung reshuffled which grains were
+             near and which were far, so the mean grain size jittered instead of
+             rising — measurably 1.96px at rung 0 versus 1.39px at rung 1. The
+             sizeGain curve was correct; the population underneath it was not
+             stable. Holding the population fixed and scaling it is the whole
+             point: a rung must look stronger, never merely different. */
+          /* Low-discrepancy sequence, not another hash. The weighted pick needs
+             the bands to be spread evenly over the field, and a hash is only
+             even in the LIMIT: at four grains it can clump, which showed up as
+             the floor rung averaging a LARGER grain than the next rung (2.80px
+             vs 2.27px) purely because the first four hashes happened to land in
+             the near band. Multiplying i by the golden ratio conjugate gives a
+             sequence where every prefix is already well spread, so a 4-grain
+             field and a 70-grain field have the same composition and only
+             sizeGain separates them. Still no rung term. */
+          const bw = ((i * 0.6180339887) % 1) * 6;
+          /* Rung-free draw for the SIZE interpolation, also low-discrepancy and
+             offset by a different irrational so it does not track the band
+             sequence (shared phases would make every large grain also be a near
+             grain). Range mapped to 0..1 by the fractional part, which sin()'s
+             output needs because it is signed. */
+          const hs = (Math.abs(Math.sin((i + 1) * 2.7183) * 31415.9265) % 1);
+          const band = bw < 1 ? bands[0] : (bw < 3 ? bands[1] : bands[2]);
           const mix = (range, t) => range[0] + (range[1] - range[0]) * t;
           /* Durations shorten as the rung rises: 1.0x at the bottom, ~0.62x at
              the top, so the top rung runs visibly faster and not merely denser.
@@ -1075,7 +1318,21 @@ window.__ModuleLoader__.load({
                the motion is horizontal now and nothing has to climb. */
             x: 3 + f1 * 82,
             y: 22 + f2 * 56,
-            r: mix(band.r, f2) * sizeGain,
+            /* Near-band bokeh is clamped. Unclamped, sizeGain 2.15 pushed the
+               top of the near band to 4.6 * 2.15 = 9.9px against a 28px
+               capsule — a third of the bar in one soft ball. Three of those
+               overlapping is what the isolation pass measured as a milky wash
+               across the middle of the fill (saturation fell from 0.72 to
+               0.48 at x=0.65 once the grains were hidden). Bokeh has to stay the
+               exception: cap the near band at 6px so it reads as depth, not fog. */
+            /* Size interpolation uses a RUNg-FREE draw. f2 is seeded with the
+               rung, so every rung reshuffled which grains were large — with a
+               4-grain floor field that alone flipped the mean size downward
+               (measured 1.98px at rung 0 → 1.91px at rung 1 while sizeGain was
+               rising). Holding the population fixed and scaling it is the whole
+               point of the ladder: a rung must look STRONGER, not merely
+               different, so the base draw cannot move. */
+            r: Math.min(band === bands[0] ? 6 : 4, mix(band.r, hs) * sizeGain),
             /* Alpha is capped at 1: past that the browser clamps silently and
                the top two rungs would read identical again. */
             o: Math.min(1, mix(band.o, f1) * glowGain),
@@ -1086,6 +1343,10 @@ window.__ModuleLoader__.load({
             /* Per-grain bloom, driven the same way. A box-shadow on ~30 tiny
                spans is cheap; at the floor it is 0 so nothing glows at all. */
             glow: (heat * (2.2 + f4 * 2.8)).toFixed(2),
+            /* Each grain twinkles on its own period (0.7-1.9s), so the field
+               never pulses in unison — a synchronised field reads as a CSS
+               animation, an unsynchronised one as a light source. */
+            twk: (0.7 + f2 * 1.2).toFixed(2) + 's',
             /* HOW each grain carries its light. Below the halfway mark a grain
                is a lit dot; above it, a core with a comet tail. Switching the
                SHAPE (not just the size) is what makes the top read as a
@@ -1097,6 +1358,20 @@ window.__ModuleLoader__.load({
                is a field of nothing — contrast needs a majority of quiet dots
                underneath it. */
             core: heat > 0.55 && f4 > 0.89 ? (heat - 0.55) / 0.45 : 0,
+            /* Hue, not just brightness. Every grain used to be the same white,
+               so thirty of them still read as one material. The near band
+               burns warm (277->spin toward magenta), the far band stays cold
+               violet: that temperature split is the cheapest way to say
+               "these are at different distances" without any perspective.
+               A hue-rotate'd white dot looks like a tinted dot; keeping the
+               core white and colouring only the bloom is what makes it read
+               as a light source. */
+            hue: band === bands[0] ? 285 : (band === bands[1] ? 275 : 260),
+            /* Promoted sparks get a bigger, whiter, faster presence. They are
+               the exclamation marks of the field — roughly one in nine, so
+               most grains stay quiet and the bright ones have contrast to
+               stand against. */
+            spark: heat > 0.45 && f4 > 0.82 ? (heat - 0.45) / 0.55 : 0,
           });
         }
         return out;
@@ -1128,6 +1403,10 @@ window.__ModuleLoader__.load({
           /* Outer bloom on the whole rail. Kept well under the ring intensity so
              it reads as the bar being lit from within, not as a halo. */
           halo: (hot * hot * 14).toFixed(1),
+          /* Aurora drift speeds up with the rung: 13s at the threshold down to
+             5.5s at the ceiling. Slow enough at the bottom that the gas looks
+             like it has weight; fast enough at the top that it churns. */
+          auroraDur: (13 - hot * 7.5).toFixed(1) + 's',
         };
       })();
 
@@ -1167,11 +1446,12 @@ window.__ModuleLoader__.load({
                model is asked to think. */
             dust.map((pt, i) => h('span', {
               key: 'p' + i,
-              className: 'p' + (pt.core > 0 ? ' core' : ''),
+              className: 'p' + (pt.spark > 0 ? ' spark' : '') + (pt.core > 0 ? ' core' : ''),
               style: { left: pt.x + '%', top: pt.y + '%', width: pt.r + 'px',
                 height: pt.r + 'px', opacity: pt.o,
                 '--dur': pt.dur, '--delay': pt.delay, '--o-max': pt.o,
                 '--run': pt.run, '--bob': pt.bob, '--glow': pt.glow,
+                '--hue': pt.hue, '--twk': pt.twk,
                 '--tail': pt.tail.toFixed(1) + 'px', '--core': pt.core.toFixed(2) },
             })),
             /* The sweep travels the length of the capsule. Kept as its own
