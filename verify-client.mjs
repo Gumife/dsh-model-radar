@@ -1061,4 +1061,22 @@ if (!/\.mr-pill:active\{[^}]*scale/.test(srcText.replace(/\n/g, ''))) {
 }
 console.log('motion = elastic + monotone curves declared per layer, press state present, no reduced-motion trap');
 
+/* ── dismissing with a keyboard must not strand focus ─────────────────────
+ * The panel auto-focuses its search box on open. If Esc merely setOpen(false),
+ * the focused input would unmount and the caret would fall back to <body> —
+ * the user's next Tab would start from the top of the page instead of from the
+ * control they were on. Pointer dismissal is the opposite case: the user just
+ * clicked elsewhere, so focus belongs where they clicked, and the away handler
+ * must NOT steal it back. Both entries (dock and seat) share this contract.
+ */
+const returnFocus = (srcText.match(/typeof back.focus === 'function'/g) || []).length;
+if (returnFocus !== 2) {
+  throw new Error('expected both triggers (dock + seat) to return focus on Escape; found ' + returnFocus);
+}
+const awaySteals = /const away = \(e\) => \{(?:(?!\}[;,]\s*(?:$|\n)).)*focus\(\)/s.test(srcText);
+if (awaySteals) {
+  throw new Error('the away (click-outside) handler returns focus — it must leave focus where the user clicked');
+}
+console.log('dismissal = Esc returns focus to the trigger, click-outside leaves it alone');
+
 console.log('\nOK — client half parses, registers the bypass entry on both the composer dock and the new-session row, shadows nothing, matches each row\'s baseline, loads lazily, renders closed and open.');

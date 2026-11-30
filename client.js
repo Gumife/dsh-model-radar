@@ -1958,7 +1958,18 @@ window.__ModuleLoader__.load({
           if (e.target.closest && (e.target.closest('.mr-pop') || e.target.closest('.mr-pill'))) return;
           setOpen(false);
         };
-        const key = (e) => { if (e.key === 'Escape') setOpen(false); };
+        /* Esc closes AND hands focus back. Before this the panel's only
+           focus() call was the one on open, so dismissing with a keyboard
+           dropped the caret onto body and the user had to re-tab from the top
+           of the page to get back where they were. Pointer dismissal (the
+           away handler above) deliberately does NOT do this: the user just
+           clicked something else and focus belongs where they clicked. */
+        const key = (e) => {
+          if (e.key !== 'Escape') return;
+          setOpen(false);
+          const back = triggerRef.current;
+          if (back && typeof back.focus === 'function') back.focus();
+        };
         const reflow = () => place();
         document.addEventListener('mousedown', away, true);
         document.addEventListener('keydown', key, true);
@@ -2121,7 +2132,14 @@ window.__ModuleLoader__.load({
           if (e.target.closest && (e.target.closest('.mr-pop') || e.target.closest('.mr-trigger'))) return;
           setOpen(false);
         };
-        const key = (e) => { if (e.key === 'Escape') setOpen(false); };
+        /* Same focus contract as the dock entry: Esc returns focus to the
+           control that opened the panel, pointer dismissal does not. */
+        const key = (e) => {
+          if (e.key !== 'Escape') return;
+          setOpen(false);
+          const back = triggerRef.current;
+          if (back && typeof back.focus === 'function') back.focus();
+        };
         const reflow = () => place();
         document.addEventListener('mousedown', away, true);
         document.addEventListener('keydown', key, true);
