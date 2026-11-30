@@ -320,16 +320,28 @@ window.__ModuleLoader__.load({
    make the fill indistinguishable from a progress bar. Both light and dark
    values are declared so neither theme is an afterthought; the dark pair is
    lifted in luminance so it does not vibrate against #2c2c2e. */
-.mr-effort{flex:0 0 auto;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;
-  align-items:center;column-gap:10px;padding:10px 10px 9px;
+/* Two rows, the way Codex lays this out: the label and the committed rung share
+   the top line, and the rail owns a full-width line of its own beneath them.
+   The one-row version this replaces (label | rail | rung | switch) gave the
+   rail whatever width was left after four things fought over 420px, so the
+   ladder — the only control here that is meant to read as "live" — was the
+   narrowest element in its own row. On its own line it gets the full 400px,
+   which is also what makes a 28px-tall capsule look deliberate rather than
+   squeezed.
+   Grid rather than two flex rows because the rail must span exactly the same
+   width the label row occupies, and grid-area states that once. */
+.mr-effort{flex:0 0 auto;display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto auto;
+  grid-template-areas:'lab . now motion' 'rail rail rail rail';
+  align-items:center;column-gap:8px;row-gap:3px;padding:8px 10px 9px;
   border-top:1px solid var(--dsw-alias-border-l1)}
-.mr-effort .lab{color:var(--dsw-alias-label-secondary);
+.mr-effort .lab{grid-area:lab;color:var(--dsw-alias-label-secondary);
   font-size:12px;line-height:18px;white-space:nowrap}
 /* The motion switch: 18px, glyph-only, meaning carried by title + aria-label.
    Text ("粒子：动") measured 48px and squeezed the rail on the 420px popover;
    the glyph costs one column-gap instead. Dimmed while frozen so the state is
    readable without hovering. */
-.mr-motion{flex:none;width:18px;height:18px;padding:0;background:0 0;border:0;
+.mr-motion{grid-area:motion;flex:none;width:18px;height:18px;padding:0;background:0 0;border:0;
   border-radius:var(--dsw-radius-sm,6px);color:var(--dsw-alias-label-secondary);
   font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-align:center}
 .mr-motion:hover{color:var(--dsw-alias-label-primary)}
@@ -341,7 +353,16 @@ window.__ModuleLoader__.load({
    hit area so the drag does not demand pixel accuracy. The 11px side margin is
    the knob's radius — a knob parked at 0% or 100% sits fully inside the box. */
 .mr-rail{--mr-a:#5b6cf9;--mr-b:#7c5cf5;--mr-dot:#fff;
-  position:relative;height:22px;margin:0 11px;cursor:pointer;
+  grid-area:rail;
+  /* 28px track, 28px knob — Codex's own numbers, and they are coupled: the
+     capsule is as tall as the handle that rides it. A 22px knob on a 28px bar
+     looks stuck in the groove.
+     The 14px side margin IS the knob's radius, exactly as the old 11px was the
+     old radius: left:100% puts the knob's CENTRE on the track's right edge,
+     so half of it hangs outside the track. The margin reserves that overhang
+     inside the popover, which is what keeps a stop at either end from being
+     clipped. Change the knob's width and this must change with it. */
+  position:relative;height:28px;margin:0 14px;cursor:pointer;
   touch-action:none;-webkit-user-select:none;user-select:none}
 @media (prefers-color-scheme:dark){
   .mr-rail{--mr-a:#6c7bff;--mr-b:#9a72ff}
@@ -353,12 +374,12 @@ window.__ModuleLoader__.load({
 /* The empty half has to stay visible on a dark menu: border-l1 is .06 white,
    which a 18px capsule swallows — border-l2 (.12 / .1) is the same family one
    step up. */
-.mr-rail .track{position:absolute;left:0;right:0;top:2px;height:18px;
+.mr-rail .track{position:absolute;left:0;right:0;top:0;height:28px;
   border-radius:999px;background:var(--dsw-alias-border-l2,var(--dsw-alias-border-l1))}
 /* overflow:hidden is what lets the particles be plain absolutely-positioned
    spans: they clip to the capsule's own rounded edge for free, so a particle
    near the leading end never pokes past the rounded corner. */
-.mr-rail .fill{position:absolute;left:0;top:2px;height:18px;border-radius:999px;
+.mr-rail .fill{position:absolute;left:0;top:0;height:28px;border-radius:999px;
   overflow:hidden;pointer-events:none;
   background:linear-gradient(90deg,var(--mr-a),var(--mr-b));
   transition:width .18s var(--mr-ease,cubic-bezier(.16,1,.3,1))}
@@ -430,9 +451,27 @@ window.__ModuleLoader__.load({
 /* Outer bloom: the whole capsule appears lit from inside. A box-shadow rather
    than a filter so it does not create a stacking context (which would trap the
    particles' own shadows inside the fill). */
-.mr-rail .fill.hot{box-shadow:0 0 var(--halo,0px) rgba(190,205,255,.95),
-  0 0 calc(var(--halo,0px) * 2.2) rgba(120,145,255,.6),
-  0 0 calc(var(--halo,0px) * 4) rgba(100,120,255,.32)}
+/* The energy layer proper: at the top of the ladder the capsule stops being a
+   blue progress bar and becomes a deep violet plasma. Codex's own stops, taken
+   from its ces-energy rule (#3b1178 → #6d28d9 → #9333ea → #c084fc) — the
+   point of copying them is that the far end is LIGHTER than the near end, which
+   is what makes the fill read as emitting rather than as filling up. A plain
+   blue→purple ramp (what the base .fill already is) cannot do that.
+   Implemented as ::before rather than another element so the particle field
+   stays the only children .fill has: generated content is painted before the
+   real children, and every grain is absolutely positioned, so the sand rides
+   ON the plasma instead of being buried by it. opacity is bound to --hot, so
+   the layer fades in with the ladder and the calm end is untouched. */
+/* The plasma REPLACES the base ramp rather than veiling it: an overlay at 95%
+   opacity still lets the blue underneath through, which turned the deep end
+   into a washed-out lilac instead of Codex's near-black violet. Overriding
+   background on the element itself is the only way the far end actually reads
+   as #3b1178. */
+.mr-rail .fill.hot{
+  background:linear-gradient(90deg,#3b1178 0%,#6d28d9 30%,#9333ea 62%,#c084fc 100%);
+  box-shadow:0 0 var(--halo,0px) rgba(216,180,254,.95),
+    0 0 calc(var(--halo,0px) * 2.2) rgba(168,85,247,.6),
+    0 0 calc(var(--halo,0px) * 4) rgba(126,34,206,.32)}
 
 /* The sweep. A narrow bright band travelling left→right inside the capsule.
    skewX gives it a leading edge; without that it reads as a sliding rectangle
@@ -463,7 +502,7 @@ window.__ModuleLoader__.load({
    its rounded ends — a ring expanding from the knob would be cut in half the
    moment it crossed the edge, which is the opposite of what an expanding pulse
    should look like. */
-.mr-rail .ring{position:absolute;top:11px;width:22px;height:22px;
+.mr-rail .ring{position:absolute;top:14px;width:22px;height:22px;
   margin-left:-11px;margin-top:-11px;border-radius:50%;
   border:2px solid rgba(225,235,255,1);pointer-events:none;
   box-shadow:0 0 6px rgba(200,215,255,.95),0 0 14px rgba(140,165,255,.7),
@@ -496,9 +535,10 @@ window.__ModuleLoader__.load({
             0 0 var(--glow,0px) rgba(255,255,255,.95),
             0 0 calc(var(--glow,0px) * 2.4) rgba(190,200,255,.75)}
 
-.mr-rail .knob{position:absolute;top:0;width:22px;height:22px;margin-left:-11px;
+.mr-rail .knob{position:absolute;top:14px;width:28px;height:28px;
+  margin-left:-14px;margin-top:-14px;
   border-radius:50%;background:#fff;pointer-events:none;
-  box-shadow:0 1px 3px rgba(0,0,0,.28);
+  box-shadow:0 1px 5px rgba(0,0,0,.34),0 0 0 .5px rgba(0,0,0,.06);
   /* The knob answers the pointer directly — grabbing it should feel immediate,
      so the scale uses the short press duration while only the shadow eases. */
   transition:box-shadow .16s var(--mr-ease,ease),transform .12s var(--mr-ease,ease)}
@@ -518,7 +558,8 @@ window.__ModuleLoader__.load({
 
 /* Current rung. min-width holds the rail's own width steady as the label
    changes 低 → 极高; without it the whole ladder reflows on every pick. */
-.mr-effort .now{color:var(--mr-now,#5b6cf9);font-size:12px;line-height:18px;
+.mr-effort .now{grid-area:now;color:var(--mr-now,#5b6cf9);
+  font-size:12px;line-height:18px;
   font-weight:600;white-space:nowrap;min-width:2.4em;text-align:right}
 @media (prefers-color-scheme:dark){ .mr-effort .now{--mr-now:#8f9cff} }
 
@@ -1118,7 +1159,8 @@ window.__ModuleLoader__.load({
         },
           h('div', { className: 'track' }),
           h('div', { className: 'fill' + (energy.hot > 0 ? ' hot' : ''),
-              style: { width: clampPct(knobPct) + '%', '--halo': energy.halo } },
+              style: { width: clampPct(knobPct) + '%', '--halo': energy.halo,
+                '--hot': energy.hot.toFixed(2) } },
             /* Particles ride inside the fill and are clipped by its own rounded
                edge, so they need no per-particle bounds math. Count and alpha
                rise with the rung: the ladder should look busier the harder the

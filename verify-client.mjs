@@ -754,6 +754,56 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
     }
   }
   console.log('energy = inert at the floor, sweep + 2 rings + halo + comet tails at the ceiling');
+
+  /* ── The Codex shell ──────────────────────────────────────────────────────
+     The rail was rebuilt to match the Codex desktop layout, and every piece of
+     that layout is a number that can silently drift back:
+       · two grid rows, with the rail spanning all four columns of the second;
+       · a 28px capsule carrying a 28px knob (coupled: a tall bar with a small
+         handle reads as a groove, a small bar with a big handle as a cartoon);
+       · the side margin equal to the knob's radius, because left:100% puts the
+         knob's CENTRE on the track edge and half of it must still fit inside;
+       · the hot fill REPLACING the base blue ramp with Codex's violet, not
+         veiling it (an overlay let the blue through and washed the deep end
+         out to lilac);
+       · every geometry number tied to the knob size rather than retyped, so
+         changing one of them cannot leave the others behind.
+     Asserted against the stylesheet rather than the rendered tree: the test
+     harness has no layout engine, so getBoundingClientRect would measure zero
+     and prove nothing. */
+  const cssPairs = [
+    ['rail spans the whole second row', /\.mr-effort\{[^}]*grid-template-areas:'lab \. now motion' 'rail rail rail rail'/],
+    ['the rail is 28px tall', /\.mr-rail\{[^}]*height:28px/],
+    ['the capsule fills that 28px', /\.mr-rail \.fill\{[^}]*height:28px/],
+    ['the knob is 28px', /\.mr-rail \.knob\{[^}]*width:28px;height:28px/],
+    ['the knob margin is its own radius', /\.mr-rail\{[^}]*margin:0 14px/],
+    ['the knob is centred in the 28px bar', /\.mr-rail \.knob\{[^}]*margin-top:-14px/],
+    ['the hot fill replaces the ramp with Codex violet',
+      /\.mr-rail \.fill\.hot\{[^}]*background:linear-gradient\(90deg,#3b1178 0%,#6d28d9 30%,#9333ea 62%,#c084fc 100%\)/],
+  ];
+  for (const [label, re] of cssPairs) {
+    if (!re.test(src)) throw new Error('Codex shell lost: ' + label);
+  }
+  /* The knob's overhang must equal its radius. If someone resizes the knob and
+     forgets the margin, a stop at either end gets clipped by the popover — the
+     exact defect the 22px version had, just mirrored. */
+  const railRule = (src.match(/\.mr-rail\{[^}]*\}/) || [''])[0];
+  const knobRule = (src.match(/\.mr-rail \.knob\{[^}]*\}/) || [''])[0];
+  const railMargin = parseFloat((railRule.match(/margin:0 (-?[\d.]+)px/) || [])[1]);
+  const knobWidth = parseFloat((knobRule.match(/width:([\d.]+)px/) || [])[1]);
+  if (!(knobWidth > 0) || !(railMargin * 2 === knobWidth)) {
+    throw new Error('knob radius and rail margin disagree: knob ' + knobWidth +
+      'px vs margin ' + railMargin + 'px (must be exactly half)');
+  }
+  console.log('codex shell = two rows, 28px capsule + 28px knob, margin == radius (' +
+    railMargin + 'px), hot fill is Codex violet');
+
+  /* --hot must reach the fill, not only the sweep and the rings. The violet
+     gradient is bound to it through calc(); without the property on .fill the
+     layer silently disappears and the bar stays blue at the top rung. */
+  if (!/className: 'fill'[\s\S]{0,200}--hot/.test(src)) {
+    throw new Error('the fill does not carry --hot — the violet layer would never show');
+  }
 }
 
 /* Effort picks must be optimistic. Both surfaces had the same bug: setEfforts
