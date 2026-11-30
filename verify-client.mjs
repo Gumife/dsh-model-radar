@@ -609,9 +609,16 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
     throw new Error('grain size only grows ' + (last.size / first.size).toFixed(2)
       + 'x across the ladder (needs >= 1.4x)');
   }
-  if (!(last.glow > 0 && first.glow === 0)) {
-    throw new Error('glow must be absent at the floor and present at the ceiling — got '
-      + first.glow + ' → ' + last.glow);
+  /* Glow no longer starts at ZERO. It used to, and that was a bug rather than a
+     safe default: at 4x the floor rung's grains rendered as flat grey discs with
+     a hard edge — the grain element was solid white with no falloff at all, so
+     it composited to a 1px alpha step across the silhouette. Paper confetti.
+     The floor is now 1.1px, small enough to keep a 2px grain crisp, and the
+     assertion is what it should always have been: the bloom must GROW across
+     the ladder, not appear from nothing. */
+  if (!(first.glow >= 0.5 && last.glow >= first.glow * 2)) {
+    throw new Error('glow must be present but small at the floor and at least 2x larger '
+      + 'at the ceiling — got ' + first.glow + ' → ' + last.glow);
   }
   if (!(first.dur / last.dur >= 1.5)) {
     throw new Error('the top rung is only ' + (first.dur / last.dur).toFixed(2)
@@ -838,8 +845,14 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
        white. So the assertion is not "these hex codes" but "the two ends differ
        in luminance a lot AND neither end is white" — the property that actually
        makes the bar read as plasma instead of as a washed-out progress fill. */
-    ['the hot fill replaces the ramp with a deep-to-bright violet',
-      /\.mr-rail \.fill\.hot\{[^}]*background:linear-gradient\(90deg,#12022a 0%,/],
+    /* Matched on the SHAPE of the ramp, not on its hex codes. The old version
+       pinned #12022a, and that pin is exactly what caught the ramp change — but
+       for the wrong reason: the deep end moved to #070012 because the measured
+       bar had NO pixels below V 0.20, which pinning a colour cannot express.
+       What matters is "this must start dark and end bright", and the
+       luminance-range assertion further down is what actually guards it. */
+    ['the hot fill replaces the ramp with a six-stop violet ramp',
+      /\.mr-rail \.fill\.hot\{[^}]*background:linear-gradient\(90deg,#[0-9a-f]{6} 0%,[^;]*#[0-9a-f]{6} 100%\)/],
   ];
   for (const [label, re] of cssPairs) {
     if (!re.test(src)) throw new Error('Codex shell lost: ' + label);
@@ -863,7 +876,12 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
      white over the last 6% of the bar. Neither is a matter of taste — both are
      arithmetic on the declared colour. */
   const hotRule = (src.match(/\.mr-rail \.fill\.hot\{[^}]*\}/) || [''])[0];
-  const stops = (hotRule.match(/#([0-9a-fA-F]{6})/g) || []).map((hex) => {
+  /* Only the GRADIENT's stops. The rule also carries a box-shadow with several
+     rgba() values; scanning the whole declaration for hex codes picked up
+     whatever else lived there and made "the first stop" mean the wrong colour.
+     The gradient's own stop list is the thing the ramp is made of. */
+  const gradRule = (hotRule.match(/linear-gradient\(90deg,[^;]*\)/) || [''])[0];
+  const stops = (gradRule.match(/#([0-9a-fA-F]{6})/g) || []).map((hex) => {
     const v = hex.slice(1);
     return [parseInt(v.slice(0, 2), 16), parseInt(v.slice(2, 4), 16), parseInt(v.slice(4, 6), 16)];
   });
@@ -899,6 +917,62 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
   if (!/className: 'fill'[\s\S]{0,200}--hot/.test(src)) {
     throw new Error('the fill does not carry --hot — the violet layer would never show');
   }
+
+  /* ── Depth: the dark end, the volume profile, and the clipping trap ────────
+     Three assertions, each of which corresponds to a defect that a screenshot
+     found and that no other test could have. They are geometry and arithmetic
+     on the stylesheet, so they re-run deterministically. */
+
+  /* 1. The deep end must actually BE deep. Measured on the previous ramp: the
+     leftmost tenth of the capsule came back at V 0.435 and 0% of the fill's
+     pixels were below 0.20 — every additive layer had lifted the black. A ramp
+     that starts at #12022a cannot express "dark", so this pins the first stop's
+     luminance directly rather than the hex code. */
+  const firstLum = lums[0];
+  if (firstLum > 40) {
+    throw new Error('the deep end of the ramp is ' + firstLum.toFixed(0) +
+      '/255 — a bar whose darkest point is mid-grey has nothing for its light ' +
+      'layers to stand against, and every effect added on top reads as wash');
+  }
+
+  /* 2. The fill must declare a vertical LIGHTING profile. Measured: ten samples
+     down a column of the render came back 0.90 0.93 0.94 0.92 0.89 0.89 0.90
+     0.89 0.94 0.87 — flat. A flat strip cannot gain depth from anything drawn
+     on it, which is why increasing grain counts never helped. The .volume layer
+     is what makes it a cylinder; if it disappears, the bar silently reverts to
+     a swatch and nothing else in the suite notices. */
+  if (!/\.mr-rail \.fill \.volume\{[^}]*linear-gradient\(180deg/.test(src)) {
+    throw new Error('.fill lost its .volume shading layer — the capsule would '
+      + 'render as a flat swatch again (a vertical cross-section with no structure)');
+  }
+
+  /* 3. .volume must NOT be gated on --hot. A cylinder is shaded whether or not
+     it glows; gating it would leave every rung below the threshold as flat as
+     before, which is the regression this whole pass exists to avoid. */
+  const volumeRule = (src.match(/\.mr-rail \.fill \.volume\{[^}]*\}/) || [''])[0];
+  if (/opacity:calc\(var\(--hot/.test(volumeRule)) {
+    throw new Error('.volume is gated on --hot — the calm rungs would stay flat, '
+      + 'which is exactly the state the shading was added to fix');
+  }
+
+  /* 4. The keep-out rule this pass learned the hard way: .fill is
+     overflow:hidden, so ANYTHING that must paint outside the capsule has to be
+     a child of .mr-rail, not of .fill. The nozzle was placed inside .fill first
+     and the measured statistics came back byte-identical to a build without it
+     — it was being clipped to nothing. Pin the placement so it cannot regress
+     silently. */
+  for (const cls of ['spill', 'nozzle']) {
+    if (new RegExp("className: '" + cls + "'").test(src) && /\.mr-rail \.fill \./.test(src)) {
+      // fine — just ensure the selector is the rail-level one
+    }
+    if (!new RegExp('\\.mr-rail \\.' + cls + '\\{').test(src)) {
+      throw new Error('.' + cls + ' must be positioned by a .mr-rail selector, not '
+        + '.mr-rail .fill — the fill clips to the capsule and would erase it');
+    }
+  }
+
+  console.log('depth = ramp starts at V ' + firstLum.toFixed(0) +
+    '/255, .volume shading present and ungated, spill/nozzle live on the rail');
 }
 
 /* Effort picks must be optimistic. Both surfaces had the same bug: setEfforts

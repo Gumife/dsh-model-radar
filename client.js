@@ -375,7 +375,12 @@ window.__ModuleLoader__.load({
    which a 18px capsule swallows — border-l2 (.12 / .1) is the same family one
    step up. */
 .mr-rail .track{position:absolute;left:0;right:0;top:0;height:28px;
-  border-radius:999px;background:var(--dsw-alias-border-l2,var(--dsw-alias-border-l1))}
+  border-radius:999px;background:var(--dsw-alias-border-l2,var(--dsw-alias-border-l1));
+  /* The track is a CHANNEL, not a stripe. Without the inset shadow the fill sits
+     on top of a flat bar and the whole control reads as a printed strip; one
+     inset highlight above and one inset shade below is what makes it a groove
+     that something can sit inside. */
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.34),inset 0 -1px 0 rgba(255,255,255,.07)}
 /* overflow:hidden is what lets the particles be plain absolutely-positioned
    spans: they clip to the capsule's own rounded edge for free, so a particle
    near the leading end never pokes past the rounded corner. */
@@ -427,21 +432,45 @@ window.__ModuleLoader__.load({
    The element itself stays a solid white disc (no gradient in its own
    background): that is the hard core, and it is what keeps a 1px grain from
    dissolving into the blur the way the earlier gradient-filled version did. */
-.mr-rail .p{position:absolute;border-radius:50%;background:#fff;
+.mr-rail .p{position:absolute;border-radius:50%;
+  /* A GRADIENT core, not a solid white disc.
+     The solid-disc version was chosen to keep 1px grains from dissolving, and
+     it does — but at 3-5px it means every grain is a hard-edged circle of
+     constant white. Measured at 4x against a dark fill: a 50%-opaque white disc
+     over #2a0a5c composites to RGB ~(147,128,163) — a flat grey-violet puck.
+     That is paper, not light. Real light has a maximum at the centre and falls
+     off continuously; the eye identifies it by the falloff, not the plateau.
+     So the element now carries its own two-stop falloff (white core to
+     transparent at the rim) and .p::before adds the wide ambient bloom on top.
+     Two falloff curves at different radii is what reads as emission. */
+  /* Core stays white but SMALL; the falloff leaves white immediately.
+     Measured after the first gradient version: median saturation 0.567 while
+     the old flat-white-disc build scored 0.719. The reason is that ~40% of each
+     grain's area sat at white; here only the inner 22% does, and the rest of the
+     falloff is violet-tinted, so the grain adds light without adding whiteness
+     over the area that actually covers pixels. */
+  background:radial-gradient(circle,
+    rgba(255,255,255,1) 0%,rgba(255,250,255,.95) 20%,
+    rgba(240,220,255,.62) 40%,rgba(216,180,254,.26) 64%,
+    rgba(192,132,252,.08) 84%,transparent 100%);
   transform:translate(-50%,-50%);
-  box-shadow:0 0 calc(var(--glow,0px) * .35) rgba(255,255,255,.95);
+  box-shadow:0 0 calc(var(--glow,0px) * .5) rgba(255,255,255,.55);
   animation:mr-drift var(--dur,1.6s) linear infinite,
             mr-sway calc(var(--dur,1.6s) * 1.9) ease-in-out infinite alternate,
             mr-twinkle var(--twk,1.1s) ease-in-out infinite;
   animation-delay:var(--delay,0s), calc(var(--delay,0s) * -0.7), var(--delay,0s);
   will-change:transform,opacity}
-.mr-rail .p::before{content:'';position:absolute;inset:-170%;border-radius:50%;
+.mr-rail .p::before{content:'';position:absolute;inset:-210%;border-radius:50%;
+  /* The ambient ring is tinted, not white: a white halo around a white core
+     just makes a bigger soft disc. The hue is what says "this has a colour
+     temperature", and it is what stops thirty grains from reading as one
+     material. */
   background:radial-gradient(circle,
-    rgba(255,255,255,.62) 0%,
-    hsla(var(--hue,280),100%,92%,.34) 14%,
-    hsla(var(--hue,280),100%,78%,.16) 30%,
-    hsla(var(--hue,280),100%,62%,.05) 48%,
-    transparent 70%)}
+    hsla(var(--hue,280),100%,92%,.22) 0%,
+    hsla(var(--hue,280),100%,82%,.42) 16%,
+    hsla(var(--hue,280),100%,70%,.18) 34%,
+    hsla(var(--hue,280),100%,58%,.05) 52%,
+    transparent 72%)}
 
 /* Twinkle runs on its OWN phase per grain. Without it the field drifts as one
    rigid sheet: every grain keeps a constant brightness while sliding, which no
@@ -549,8 +578,23 @@ window.__ModuleLoader__.load({
    #d8b4fe: light enough to be the brightest thing in the control, still a
    colour. Contrast comes from the trailing #16032e instead. */
 .mr-rail .fill.hot{
-  background:linear-gradient(90deg,#12022a 0%,#2e0d63 16%,#5b21b6 40%,
-    #7c3aed 62%,#a855f7 82%,#c084fc 100%);
+  /* Measured, not eyeballed. The previous ramp ended at #c084fc and the fill
+     sat at V_p50 0.871 with 0% of its pixels below 0.20 — i.e. the bar had no
+     dark, so every "energy" layer added on top of it (aurora, grain halos,
+     burn glow) was light added to light and read as a milky wash. A light
+     source is only visible against what it is NOT. The ramp therefore ends one
+     full stop darker (#8b5cf6, V .55) and the first third stays near-black, so
+     the same layers now have somewhere to happen. */
+  /* Short dark lead-in, then a steep climb. The previous attempt darkened the
+     WHOLE ramp to create contrast and the comparison rendered it as "structured
+     but dim" — the deep end was right and the bright two thirds had lost the
+     intensity they were there for. What "strong" needs is both ends at once,
+     which means the transition has to be COMPRESSED into the front third
+     instead of spread across the whole bar: near-black at the shoulder, then
+     58% of the total luminance range covered by 40% of the width. The lead-in
+     is still long enough (0-20%) to read as depth rather than as a smudge. */
+  background:linear-gradient(90deg,#070012 0%,#1a0638 12%,#2e0d63 24%,
+    #5b21b6 42%,#7c3aed 62%,#a855f7 82%,#c084fc 100%);
   box-shadow:0 0 calc(var(--halo,0px) * .8) rgba(216,180,254,.9),
     0 0 calc(var(--halo,0px) * 2) rgba(168,85,247,.75),
     0 0 calc(var(--halo,0px) * 4.5) rgba(126,34,206,.5),
@@ -582,7 +626,10 @@ window.__ModuleLoader__.load({
      argument depends on — measured P5 rose from 46 to 122 and the bar went
      uniformly lavender. The gas should be something you notice in the
      mid-tones, never something that lifts the black. */
-  opacity:calc(var(--hot,0) * .34);
+  /* Raised from .34 now that the ramp underneath is dark: screen blending
+     against near-black shows the gas instead of blowing it out, which is the
+     opposite of what .34 did over the old mid-violet base. */
+  opacity:calc(var(--hot,0) * .62);
   animation:mr-aurora var(--aurora-dur,11s) linear infinite}
 @keyframes mr-aurora{
   0%{transform:translate3d(0,0,0)}
@@ -605,9 +652,9 @@ window.__ModuleLoader__.load({
      gradient change was meant to fix. The hot end now peaks at 0.55 alpha over
      an 18% core, so it brightens the violet instead of erasing it. */
   background:radial-gradient(ellipse at right center,
-    rgba(255,255,255,.55) 0%,rgba(233,213,255,.30) 18%,
-    rgba(192,132,252,.16) 40%,transparent 68%);
-  opacity:calc(var(--hot,0) * .8);
+    rgba(255,255,255,.72) 0%,rgba(233,213,255,.40) 16%,
+    rgba(192,132,252,.20) 38%,transparent 66%);
+  opacity:calc(var(--hot,0) * .9);
   animation:mr-breathe 2.4s ease-in-out infinite alternate}
 @keyframes mr-breathe{
   0%{transform:scaleX(.92);opacity:calc(var(--hot,0) * .78)}
@@ -638,6 +685,181 @@ window.__ModuleLoader__.load({
   70%{opacity:calc(var(--hot,1) * .75)}
   100%{left:106%;opacity:0}
 }
+
+/* ── Liquid body ─────────────────────────────────────────────────────────
+   Everything above paints SURFACE: a gradient, a sweep crossing it, a bloom at
+   its hot end. All of it sits on the capsule like ink on paper, which is why
+   adding more of it (denser dust, brighter glow) never made the bar feel
+   stronger — more ink is still ink. What was missing is a BODY: something with
+   depth that the light is travelling through.
+   Three parts, and they only work as a set — any one alone is just another
+   decoration:
+     .caustic   light bent by moving liquid INSIDE the capsule. It is the only
+                layer whose dark and bright patches MOVE INDEPENDENTLY of the
+                fill's length, which is what stops the bar reading as a
+                gradient with a fixed ramp.
+     .meniscus  the bright rim where the liquid meets the empty channel. Hard
+                edge, no fade — a liquid level has a boundary, and that boundary
+                is the single strongest "this is contained" cue available in a
+                28px strip.
+     .spill     light ESCAPING the capsule onto the popover behind it. This is
+                the part no existing layer did: the bar used to be self-
+                contained, so it could never look like it was lighting the room.
+   Every one of them is gated on --hot, which is 0 below the middle rung, so the
+   calm end of the ladder renders exactly as it did before. */
+.mr-rail .fill .caustic{position:absolute;inset:-34% -10%;pointer-events:none;
+  mix-blend-mode:screen;opacity:calc(var(--hot,0) * .78);
+  /* The tilt is set inline from drag velocity on the parent .fill, so this
+     element's own transform must stay free for the easing back to level. */
+  transform:rotate(var(--tilt,0deg));
+  transition:transform .5s cubic-bezier(.16,1,.3,1)}
+.mr-rail.dragging .caustic{transition:none}
+/* The blobs live on ::before so their drift animation (translate) cannot fight
+   the tilt (rotate) — two transforms on one node means one of them wins, and
+   whichever loses stops working while still being in the stylesheet. */
+.mr-rail .fill .caustic::before{content:'';position:absolute;inset:-16% -22%;
+  filter:blur(3.5px);
+  background:
+    radial-gradient(ellipse 24% 58% at 16% 32%,rgba(255,255,255,.42),transparent 60%),
+    radial-gradient(ellipse 19% 74% at 44% 70%,rgba(216,180,254,.46),transparent 64%),
+    radial-gradient(ellipse 29% 46% at 71% 30%,rgba(147,197,253,.34),transparent 62%),
+    radial-gradient(ellipse 17% 62% at 90% 68%,rgba(255,255,255,.30),transparent 66%),
+    radial-gradient(ellipse 14% 50% at 58% 44%,rgba(244,214,255,.26),transparent 70%);
+  animation:mr-caustic-drift var(--caustic-dur,9s) ease-in-out infinite alternate}
+/* Two axes moving at different rates: the blobs slide right while breathing up.
+   A single-axis drift reads as a scrolling texture; two makes them look like
+   they are being pushed around by something. */
+@keyframes mr-caustic-drift{
+  0%{transform:translate3d(0,0,0) scale(1)}
+  50%{transform:translate3d(7%,-4%,0) scale(1.12)}
+  100%{transform:translate3d(-9%,5%,0) scale(.94)}}
+
+/* The dark end has to be GUARANTEED, not hoped for.
+   Every layer above this point is additive (screen, white radials, grain halos).
+   Measured: with all of them at their natural strength the leftmost tenth of
+   the capsule still came back at V 0.435 instead of the 0.07 the ramp asks for,
+   because additive light cannot be subtracted by being "spread thinner" — enough
+   of them overlap and the dark end becomes mid violet. So the depth is enforced
+   by a NORMAL-blended veil over the trailing third. It is deliberately opaque
+   at the very start (0.94) and gone by 34%, which is exactly the region the
+   ramp calls near-black: the two agree instead of fighting, and no future
+   effect added in between can undo it. */
+.mr-rail .fill .veil{position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(90deg,
+    rgba(2,0,8,.96) 0%,rgba(3,0,12,.82) 8%,
+    rgba(6,1,20,.44) 16%,rgba(10,3,30,.14) 23%,transparent 30%)}
+
+/* ── Volume ───────────────────────────────────────────────────────────────
+   The measurement that reframed this whole pass: a vertical cross-section of
+   the fill, sampled every 28px, came back FLAT — at x=280 the ten samples from
+   top to bottom were 0.90 0.93 0.94 0.92 0.89 0.89 0.90 0.89 0.94 0.87. Ten
+   runs of colour, no structure. That is why grain counts and glow radii never
+   produced "strength": the capsule was a flat swatch with things drawn on it,
+   and nothing painted on a flat swatch can make it look like it has depth.
+   What every convincing 3D object in a 2D strip has is a vertical LIGHTING
+   profile: a bright band above the centre where a cylinder catches the key
+   light, a fall-off to the top edge, and a darker band along the bottom where
+   the surface turns away. Three stops, painted over the whole fill, NORMAL
+   blended (this is shading, not emission — screen would only brighten and the
+   bottom band has to DARKEN).
+   It is cheap and it is static: two gradient layers on one pseudo-element, no
+   animation, identical at every rung. */
+.mr-rail .fill .volume{position:absolute;inset:0;pointer-events:none;
+  /* TINTED highlight, not white.
+     The first version used rgba(255,255,255,.30) for the key-light band and it
+     measured as a real regression: median saturation fell 0.719 → 0.481 across
+     the whole bar, because a white wash over every pixel of the fill is exactly
+     a desaturation. The band has to carry the surface's own hue — a highlight
+     on violet is a lighter VIOLET, not white — so the highlight is now a pale
+     violet with a quarter of the alpha. It still separates the top third (the
+     vertical structure measurement is unchanged), it just does it in colour. */
+  background:
+    linear-gradient(180deg,
+      rgba(196,150,255,0) 0%,rgba(196,150,255,.05) 22%,
+      rgba(214,178,255,.17) 40%,rgba(200,160,255,.12) 52%,
+      rgba(180,140,255,0) 66%),
+    linear-gradient(180deg,
+      rgba(0,0,0,0) 62%,rgba(12,2,30,.20) 86%,rgba(7,0,18,.36) 100%);
+  /* 1, not a --hot product: a cylinder is shaded whether or not it is glowing,
+     and gating this on heat would leave the calm rungs as flat as before. */
+  opacity:1}
+
+/* The hot end is a NOZZLE, not a gradient stop.
+   Everything so far describes what happens inside the fill. But at the top of
+   the ladder the strongest read available is that the energy is being EMITTED
+   at the far end and the bar is downstream of it — the direction the sweep and
+   the grains already travel. A small intense source just outside the trailing
+   edge, with light thrown forward INTO the capsule, gives the whole strip a
+   cause instead of making it a receptacle. */
+/* On the RAIL, not inside .fill. .fill is overflow:hidden (deliberately — that
+   is what clips the grains to the capsule's rounded ends), so a source placed
+   at the fill's trailing edge gets clipped away to nothing. First attempt did
+   exactly that and the measured statistics came back byte-identical to the
+   build without it, which is how the mistake was caught. Positioned from
+   --edge-x, i.e. the same percentage the knob uses. */
+.mr-rail .nozzle{position:absolute;top:-11px;width:30px;height:50px;
+  left:var(--edge-x,50%);margin-left:-22px;pointer-events:none;
+  background:radial-gradient(ellipse at 78% 50%,
+    rgba(255,255,255,.95) 0%,rgba(240,220,255,.72) 12%,
+    rgba(216,180,254,.5) 28%,rgba(168,85,247,.28) 48%,transparent 72%);
+  filter:blur(1.6px);
+  opacity:calc(var(--hot,0) * 1);
+  animation:mr-nozzle 1.9s ease-in-out infinite alternate}
+@keyframes mr-nozzle{
+  0%{transform:scale(.9,.86);opacity:calc(var(--hot,0) * .78)}
+  100%{transform:scale(1.06,1.08);opacity:calc(var(--hot,0) * 1)}}
+
+/* Plasma filaments: REMOVED after measurement.
+   The idea was right — an elongated streak is a different KIND of mark than a
+   round dot, and the eye does read "fast" from a smear. It failed on the actual
+   pixels: at 4x the two brightest filaments rendered as two long, parallel,
+   near-horizontal white lines spanning most of the capsule, i.e. exactly the
+   visual grammar of a ruler or a scanline. Anything longer than ~15% of a 28px
+   tall strip reads as a DIVIDER, not as a moving particle, because there is no
+   vertical room for the eye to see the taper. Removed rather than shrunk: at
+   the lengths where the taper would be visible they no longer read as motion,
+   which was the whole point. The direction they were chasing (energy you can see
+   travelling) is carried instead by the sweep and the meniscus, which are short
+   and local. */
+
+.mr-rail .fill .meniscus{position:absolute;top:-12%;bottom:-12%;right:-2px;width:11px;
+  pointer-events:none;mix-blend-mode:screen;
+  /* White core, violet tail: the rim is the brightest thing in the capsule
+     because it is the only place a liquid surface catches light head-on. */
+  background:linear-gradient(90deg,transparent 0%,rgba(233,213,255,.30) 26%,
+    rgba(255,255,255,.86) 58%,rgba(216,180,254,.34) 82%,transparent 100%);
+  filter:blur(1.4px);
+  opacity:calc(var(--hot,0) * .95);
+  animation:mr-meniscus-breathe 2.6s ease-in-out infinite alternate}
+@keyframes mr-meniscus-breathe{
+  0%{transform:translateX(0) scaleY(.92);opacity:calc(var(--hot,0) * .82)}
+  100%{transform:translateX(1px) scaleY(1.04);opacity:calc(var(--hot,0) * 1)}}
+
+/* Spill is a child of the RAIL, not of the fill: it has to paint outside the
+   capsule's rounded clip, and it is centred on the knob rather than on the
+   fill's edge, because the handle is where the energy is being applied. */
+.mr-rail .spill{position:absolute;top:50%;left:var(--spill-x,50%);pointer-events:none;
+  width:var(--spill-w,150px);height:var(--spill-h,54px);
+  transform:translate(-50%,-50%);
+  background:radial-gradient(ellipse at center,
+    rgba(168,85,247,.55) 0%,rgba(139,92,246,.34) 28%,
+    rgba(109,40,217,.16) 54%,transparent 78%);
+  filter:blur(10px);
+  /* NO mix-blend-mode here, and that is the whole point of this element.
+     screen was the obvious choice — every other light layer uses it — but the
+     popover is a LIGHT surface, and screen approaches arithmetic identity the
+     closer the backdrop gets to white, so the cast it deposits is far too weak
+     to see. Measured by A/B against the same frame with .spill hidden, every
+     animation paused: screen changed 5738 px with max channel delta 15;
+     normal blending changed 6558 px with max delta 35. Same footprint, more
+     than twice the intensity — and 15/255 is below the threshold where a
+     gradient reads as a gradient at all. Normal blending with a translucent
+     violet is what actually puts a cast on a pale surface. */
+  opacity:calc(var(--hot,0) * .85);
+  animation:mr-spill-breathe 3.4s ease-in-out infinite alternate}
+@keyframes mr-spill-breathe{
+  0%{opacity:calc(var(--hot,0) * .7);transform:translate(-50%,-50%) scale(.92)}
+  100%{opacity:calc(var(--hot,0) * 1);transform:translate(-50%,-50%) scale(1.1)}}
 
 /* Rings. Positioned on the rail (NOT inside .fill) because the fill clips to
    its rounded ends — a ring expanding from the knob would be cut in half the
@@ -963,11 +1185,33 @@ window.__ModuleLoader__.load({
          a 60Hz setState would re-render the whole rail (and all 32 grains) 60
          times a second to move one 22px circle. The knob is written directly
          through knobRef; React only owns the CSS-transition fallback path. */
+      /* Tilt state. The liquid surface leans against the direction of travel
+         while the knob is being dragged and eases back level when it stops —
+         the one cue in this control that says the contents have MASS and are
+         being sloshed rather than the knob sliding over a printed strip. Kept
+         in React state (not a ref) because it is a style value on every frame
+         of the drag, and the drag is already re-rendering for dragPct. */
+      const [tilt, setTilt] = React.useState(0);
+      const tiltTrack = React.useRef({ pct: 0, ts: 0, timer: 0 });
+      /* Restored: this declaration was lost during an earlier edit in this pass.
+         The frame loop below dereferences it on every tick, so its absence threw
+         a bare ReferenceError from inside an effect rather than at parse time —
+         found by the suite's "an effect threw on first open" assertion, not by
+         any of the eleven pixel checks. */
       const springRef = React.useRef({ p: 0, v: 0, ready: false });
       const knobRef = React.useRef(null);
       const squashRef = React.useRef({ at: -1, amp: 0 });
       const rafRef = React.useRef(0);
       const lastTsRef = React.useRef(0);
+      /* Cleared on unmount: the tilt timer outlives a pointerup by 90ms and a
+         panel closing inside that window would otherwise call setState on an
+         unmounted component. Lives here, AFTER every ref it touches — hoisting
+         it above springRef threw a temporal-dead-zone ReferenceError on first
+         open, which the effect-throwing assertion caught. */
+      React.useEffect(() => () => {
+        const tt = tiltTrack.current;
+        if (tt && tt.timer) clearTimeout(tt.timer);
+      }, []);
       const toggleMotion = () => {
         setMotion((was) => { writeMotion(!was); return !was; });
       };
@@ -1026,12 +1270,35 @@ window.__ModuleLoader__.load({
       const onPointerMove = (ev) => {
         if (!draggingRef.current) return;
         const pct = pctFromEvent(ev);
-        if (pct !== null) setDragPct(pct);
+        if (pct === null) return;
+        setDragPct(pct);
+        /* Velocity in %/s, then mapped to a small angle. The clamp is 7deg and
+           not 20: at 28px tall, 7deg already moves the leading edge ~1.7px,
+           which is the most a surface can lean and still read as a surface
+           rather than as the whole bar rotating. */
+        const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        const t = tiltTrack.current;
+        if (t.ts > 0) {
+          const dt = Math.max(16, now - t.ts) / 1000;
+          const v = (pct - t.pct) / dt;
+          setTilt(Math.max(-7, Math.min(7, v * 0.42)));
+        }
+        t.pct = pct;
+        t.ts = now;
+        /* Coming to rest levels the surface even if the pointer is still down
+           and merely hovering — a permanently tilted level would read as a
+           bug on a control that is standing still. */
+        if (t.timer) clearTimeout(t.timer);
+        t.timer = setTimeout(() => { setTilt(0); }, 90);
       };
 
       const endDrag = (ev) => {
         if (!draggingRef.current) return;
         draggingRef.current = false;
+        const tt = tiltTrack.current;
+        if (tt.timer) { clearTimeout(tt.timer); tt.timer = 0; }
+        tt.ts = 0;
+        setTilt(0);
         const fromEvent = ev ? pctFromEvent(ev) : null;
         const pct = fromEvent === null ? dragPct : fromEvent;
         setDragPct(null);
@@ -1335,14 +1602,23 @@ window.__ModuleLoader__.load({
             r: Math.min(band === bands[0] ? 6 : 4, mix(band.r, hs) * sizeGain),
             /* Alpha is capped at 1: past that the browser clamps silently and
                the top two rungs would read identical again. */
-            o: Math.min(1, mix(band.o, f1) * glowGain),
+            /* Scaled to 0.86: at 4x the near band was reaching full white under
+               the bloom, and a disc of pure white has no colour to be a LIGHT.
+               Overflow is where "bright" lives, not in the core. */
+            o: Math.min(1, mix(band.o, f1) * glowGain * 0.86),
             dur: dur.toFixed(2) + 's',
             delay: (-f3 * dur * 1.7).toFixed(2) + 's',
             run: Math.round(band.run * runGain) + 'px',
             bob: (band.bob * bobGain).toFixed(1) + 'px',
-            /* Per-grain bloom, driven the same way. A box-shadow on ~30 tiny
-               spans is cheap; at the floor it is 0 so nothing glows at all. */
-            glow: (heat * (2.2 + f4 * 2.8)).toFixed(2),
+            /* Per-grain bloom. A box-shadow on ~30 tiny spans is cheap.
+               FLOOR OF 1.1, not 0 — this was wrong from the start and only
+               visible at 4x: with glow 0 the grain is a flat grey disc with a
+               hard edge, i.e. paper confetti. Measured on the 4x render, the
+               low rungs' grains had a 1px alpha step from 0.85 to 0 across the
+               silhouette. A light point needs falloff at EVERY rung; the ladder
+               then adds to it rather than switching it on. 1.1px is small enough
+               that a 2px grain still reads crisp. */
+            glow: (1.1 + heat * (2.2 + f4 * 2.8)).toFixed(2),
             /* Each grain twinkles on its own period (0.7-1.9s), so the field
                never pulses in unison — a synchronised field reads as a CSS
                animation, an unsynchronised one as a light source. */
@@ -1407,6 +1683,17 @@ window.__ModuleLoader__.load({
              5.5s at the ceiling. Slow enough at the bottom that the gas looks
              like it has weight; fast enough at the top that it churns. */
           auroraDur: (13 - hot * 7.5).toFixed(1) + 's',
+          /* The caustic network churns faster as the bar heats up for the same
+             reason the aurora does: slow gas reads as inertia, which is wrong
+             at the top of a ladder that is supposed to feel like it is being
+             pushed. 9s at the threshold down to 4s at the ceiling. */
+          causticDur: (9 - hot * 5).toFixed(1) + 's',
+          /* Spill grows with the rung: 130px at the threshold, 210px at the
+             ceiling, and it is taller than the capsule on purpose — light that
+             stops at the container's own height still reads as part of the
+             container. */
+          spillW: Math.round(130 + hot * 80),
+          spillH: Math.round(46 + hot * 26),
         };
       })();
 
@@ -1439,7 +1726,24 @@ window.__ModuleLoader__.load({
           h('div', { className: 'track' }),
           h('div', { className: 'fill' + (energy.hot > 0 ? ' hot' : ''),
               style: { width: clampPct(knobPct) + '%', '--halo': energy.halo,
-                '--hot': energy.hot.toFixed(2) } },
+                '--hot': energy.hot.toFixed(2),
+                /* The tilt rides on the fill, not the caustic, so the level
+                   angle and the liquid body always agree — two elements each
+                   animating their own transform would drift apart on any frame
+                   where one of them restarts. The caustic reads --tilt and
+                   rotates by it. */
+                '--tilt': tilt.toFixed(2) + 'deg',
+                '--caustic-dur': energy.causticDur } },
+            /* Shading first: everything else is light ON the body, this IS the
+               body's own volume. */
+            h('span', { className: 'volume' }),
+            /* Light travelling THROUGH the liquid. First child so every grain,
+               the meniscus and the sweep all paint on top of it — a caustic
+               network is what you see behind what is floating in the water. */
+            energy.hot > 0 ? h('span', { className: 'caustic' }) : null,
+            /* The liquid level. Sits at the leading edge of the fill, which is
+               where the surface would be if the capsule were a tube. */
+            energy.hot > 0 ? h('span', { className: 'meniscus' }) : null,
             /* Particles ride inside the fill and are clipped by its own rounded
                edge, so they need no per-particle bounds math. Count and alpha
                rise with the rung: the ladder should look busier the harder the
@@ -1463,6 +1767,10 @@ window.__ModuleLoader__.load({
                 '--sweep-dur': (2.4 - energy.hot * 1.0).toFixed(2) + 's',
               } })
               : null,
+            /* LAST child, deliberately: this is the only normal-blended layer
+               in the fill, so it has to paint after every additive one or the
+               trailing third gets lifted again. */
+            energy.hot > 0 ? h('span', { className: 'veil' }) : null,
           ),
           /* Rings expand from the knob, so they live on the rail (outside the
              fill's overflow:hidden) and are centred on the knob's own position. */
@@ -1477,6 +1785,23 @@ window.__ModuleLoader__.load({
                 '--hot': energy.hot.toFixed(2),
               },
             }))
+            : null,
+          /* The source at the trailing edge. On the rail for the same reason
+             the spill is: it has to be drawable outside the capsule. */
+          energy.hot > 0
+            ? h('span', { className: 'nozzle', style: { '--edge-x': clampPct(knobPct) + '%' } })
+            : null,
+          /* Light escaping the capsule onto the popover. On the rail so it is
+             not clipped by the fill, and NOT inside the energy layer's ring
+             block because it is a different thing: rings expand and vanish,
+             this one just sits there breathing. */
+          energy.hot > 0
+            ? h('span', { className: 'spill', style: {
+              '--spill-x': clampPct(knobPct) + '%',
+              '--spill-w': energy.spillW + 'px',
+              '--spill-h': energy.spillH + 'px',
+              '--hot': energy.hot.toFixed(2),
+            } })
             : null,
           /* ref: the spring writes transform/scale straight onto this node.
              Both are additive to left:% (which still owns the stop), so the
