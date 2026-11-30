@@ -442,6 +442,18 @@ window.__ModuleLoader__.load({
 .mr-cred-row .a{flex:none;font-weight:600;font-variant-numeric:tabular-nums;
   color:var(--dsw-alias-state-warn-primary,#d8862c)}
 .mr-cred-row.over .a{color:var(--dsw-alias-state-error-primary,#e5484d)}
+/* Periodic quota refills instead of expiring, so it must not wear the amber
+   "about to lose this" colour the dated rows use. Muted, with a hairline above
+   it to separate the two kinds of balance at a glance. */
+.mr-cred-row.periodic{padding-top:9px;margin-top:2px;
+  border-top:1px solid var(--dsw-alias-border-l1)}
+.mr-cred-row.periodic .a{color:var(--dsw-alias-label-primary)}
+/* The reset instant is the actionable half of this row, so it must never be the
+   thing that gets clipped. The name gives way instead: a truncated
+   "CodeBuddy个人体验版" is still recognisable, a truncated "12-01 00:0…" is not. */
+.mr-cred-row.periodic .t{display:flex;align-items:baseline;gap:0;white-space:nowrap}
+.mr-cred-row.periodic .t .nm{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.mr-cred-row.periodic .t .r{flex:none;white-space:nowrap;margin-left:5px}
 .mr-cred-more,.mr-cred-note{font-size:11px;line-height:15px;
   color:var(--dsw-alias-label-secondary)}
 .mr-cred-more{padding-top:1px}
@@ -999,6 +1011,32 @@ window.__ModuleLoader__.load({
     }
 
     /*
+     * The periodic packages: balances that REFILL at a cycle boundary instead of
+     * expiring. They are a separate list on purpose — folding them into the
+     * schedule would put "500 分" under a "未来 2 天到期" heading, which claims a
+     * loss that does not happen.
+     *
+     * Returns [] (not null) when there are none: unlike the batch list, an empty
+     * periodic list is a real answer ("this channel has no monthly quota"), not
+     * an unknown, so the card can stay silent about it without lying.
+     */
+    function periodicPackages(row) {
+      if (!row || typeof row !== 'object' || !Array.isArray(row.packages)) return [];
+      const out = [];
+      for (const pkg of row.packages) {
+        if (!pkg || pkg.monthly !== true) continue;
+        const remain = Number(pkg.remain);
+        if (!Number.isFinite(remain)) continue;
+        out.push({
+          name: (pkg.name || '') + '',
+          remain,
+          refreshAtMs: typeof pkg.refreshAtMs === 'number' ? pkg.refreshAtMs : null,
+        });
+      }
+      return out;
+    }
+
+    /*
      * Fold a stored figure and its recomputed window into the pair to display.
      *
      * The recomputed value wins whenever it exists: the snapshot on disk may
@@ -1049,7 +1087,12 @@ window.__ModuleLoader__.load({
       const errors = Array.isArray(entry.errors) ? entry.errors : [];
       const rows = Array.isArray(entry.accounts) ? entry.accounts : [];
       const failed = errors.length;
-      if (soon <= 0 && overdue <= 0 && failed <= 0) return null;
+      /* A channel can have a periodic quota and nothing expiring at all — that
+         is exactly what a monthly refill looks like on a quiet day. Bailing out
+         on "nothing expires" before the account loop runs threw that away, and
+         it is why a 500-point monthly balance could be invisible in the card. */
+      const anyPeriodic = rows.some((row) => periodicPackages(row).length > 0);
+      if (soon <= 0 && overdue <= 0 && failed <= 0 && !anyPeriodic) return null;
       const failedNames = errors.slice(0, 3)
         .map((row) => (row && typeof row === 'object' ? row.nickname || row.scope : '') || '')
         .filter(Boolean);
@@ -1066,8 +1109,12 @@ window.__ModuleLoader__.load({
            the card can say so instead of implying the balance is safe. */
         const batches = expiringBatches(row, now, DISPLAY_WINDOW_DAYS);
         const unknown = batches === null;
-        if (batches !== null && batches.length === 0 && rowOverdue <= 0) continue;
-        if (batches === null && !(Number(row.expiringSoon) > 0) && rowOverdue <= 0) continue;
+        const periodic = periodicPackages(row);
+        /* A channel whose only balance is a monthly refill has no expiring batch
+           and no overdue figure — it would previously be dropped entirely, which
+           is how "WorkBuddy 的基础积分查不出来" looked from the outside. */
+        if (batches !== null && batches.length === 0 && rowOverdue <= 0 && periodic.length === 0) continue;
+        if (batches === null && !(Number(row.expiringSoon) > 0) && rowOverdue <= 0 && periodic.length === 0) continue;
         /* The drawn list is capped (the card scrolls, but a 268px box cannot
            hold a hundred rows); the SPOKEN list is not. A screen reader user
            has no scroll gesture to discover the remainder with, so the title
@@ -1083,10 +1130,14 @@ window.__ModuleLoader__.load({
           more: batches !== null && batches.length > 6 ? batches.length - 6 : 0,
           unknown,
           overdue: rowOverdue,
-          spoken: unknown
+          periodic,
+          spoken: (unknown
             ? name + '：看不到到期明细'
             : name + '：' + (batches.map((b) => b.at + ' 到期 ' + creditNum(b.amount) + ' 分').join('，')
-              || '窗口内没有到期批次'),
+              || '窗口内没有到期批次'))
+            + (periodic.length === 0 ? '' : '；' + periodic.map((p) =>
+              p.name + ' ' + creditNum(p.remain) + ' 分'
+              + (p.refreshAtMs === null ? '，周期重置' : '，' + shortTime(p.refreshAtMs) + ' 重置')).join('，')),
         });
         /* The card scrolls, so the cap is generous — it exists to bound the
            DOM on a snapshot with dozens of accounts, not to hide any. */
@@ -1107,9 +1158,14 @@ window.__ModuleLoader__.load({
           failed,
           failedNames,
         },
+        /* The badge is the "you are about to lose something" channel. A monthly
+           refill is not that, so a channel whose ONLY balance is periodic gets
+           no badge at all — same rule as a clean channel, and it keeps "?0"
+           (which would read as "0 accounts unreadable") out of the corner. */
         label: soon > 0
           ? creditNum(soon) + (nearest === null ? '' : '·' + untilToken(nearest, now))
-          : overdue > 0 ? '!' + creditNum(overdue) : '?' + failed,
+          : overdue > 0 ? '!' + creditNum(overdue)
+            : failed > 0 ? '?' + failed : null,
         /* Rows are muted when the warning is only "some accounts could not be
            read" — that is stale information, not imminent loss. */
         kind: soon > 0 ? 'soon' : overdue > 0 ? 'dead' : 'quiet',
@@ -1630,6 +1686,22 @@ window.__ModuleLoader__.load({
           lines.push(h('div', { className: 'mr-cred-row over', key: 'o' },
             h('span', { className: 't' }, t('creditsOverdueRow')),
             h('span', { className: 'a' }, creditNum(row.overdue) + ' 分'),
+          ));
+        }
+        /* Periodic quota, last and visually distinct. It is NOT a drop, so it
+           must not sit among the dated rows; and it is not "unknown" either, so
+           it is not a note. One row per package, amount left and when it
+           refills. */
+        for (const p of row.periodic || []) {
+          lines.push(h('div', { className: 'mr-cred-row periodic', key: 'p:' + p.name + ':' + p.remain },
+            h('span', { className: 't' },
+              /* The package name is long ("CodeBuddy个人体验版") and the reset
+                 time is the actionable half, so the NAME is what gets
+                 ellipsised — nesting it here leaves .r at its natural width. */
+              h('span', { className: 'nm' }, p.name),
+              p.refreshAtMs === null ? null
+                : h('span', { className: 'r' }, shortTime(p.refreshAtMs) + ' 重置')),
+            h('span', { className: 'a' }, creditNum(p.remain) + ' 分'),
           ));
         }
         if (row.more > 0) {

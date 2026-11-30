@@ -316,6 +316,49 @@ const recounted = { expiringSoon: 999, accounts: [{ nickname: 'r', packages: [{ 
 ok('a recounted figure still names the window',
   /100 分将在 2 天内陆续过期/.test(creditsView(recounted, NOW).title), creditsView(recounted, NOW).title.split('\n')[0]);
 
+console.log('\nperiodic quota is its own kind, never part of the expiry schedule:');
+/* WorkBuddy's monthly 500 (CapacityType 4) refills at the cycle boundary. It
+   used to be dropped from the snapshot entirely, so the card showed a 3608 total
+   next to 203 of visible packages and the rest was simply nowhere. It is now
+   carried — but as its own list: putting it among the dated rows would say it
+   expires, and adding it to the badge would make the badge's "expires within 2
+   days" claim include a number that never expires. */
+const withMonthly = {
+  expiringSoon: 203.17,
+  accounts: [{
+    nickname: 'm', expiringSoon: 203.17, packages: [
+      { name: '裂变包', remain: 3.17, expiresAtMs: NOW + 2 * H },
+      { name: '裂变包', remain: 100, expiresAtMs: NOW + 13 * H },
+      { name: '基础积分', remain: 500, monthly: true, refreshAtMs: NOW + 14 * H, total: 500 },
+    ],
+  }],
+};
+const mView = creditsView(withMonthly, NOW);
+ok('the monthly package is carried on its own list',
+  mView.card.accounts[0].periodic.length === 1
+  && mView.card.accounts[0].periodic[0].remain === 500,
+  JSON.stringify(mView.card.accounts[0].periodic));
+ok('it is NOT in the dated batch list', mView.card.accounts[0].batches.length === 2,
+  JSON.stringify(mView.card.accounts[0].batches.map((b) => b.amount)));
+ok('the badge keeps counting only the expiring 103, not the 500',
+  mView.label === '103·2h', mView.label);
+ok('the title names the refill and its reset time',
+  /基础积分 500 分.*重置/.test(mView.title), mView.title.split('\n').slice(-1)[0]);
+ok('the title never claims the monthly quota expires in the window',
+  !/500 分将在 2 天内/.test(mView.title), mView.title);
+/* The case that made the bug user-visible: a channel whose ONLY balance is the
+   monthly refill has nothing expiring, so the old early-return threw the whole
+   channel away — "查不出来" from the outside. */
+const periodicOnly = {
+  expiringSoon: 0,
+  accounts: [{ nickname: 'p', expiringSoon: 0, packages: [{ name: '基础积分', remain: 500, monthly: true, refreshAtMs: NOW + H }] }],
+};
+const pView = creditsView(periodicOnly, NOW);
+ok('a periodic-only channel is not thrown away', pView !== null);
+ok('it exposes the monthly figure', pView !== null && pView.card.accounts[0].periodic[0].remain === 500);
+ok('but it grows NO badge — a refill is not an expiry',
+  pView !== null && pView.label === null, pView === null ? '(null view)' : String(pView.label));
+
 console.log('\n' + (failures === 0
   ? 'OK — the card lists each drop per account with its own amount, the badge keeps the total, nothing rounds runway up, and a degraded figure never borrows this panel\'s window.'
   : failures + ' FAILURE(S)'));
