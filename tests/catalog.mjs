@@ -62,6 +62,7 @@ async function boot({ providers, delayMs = 0, infoDelayMs = 0, failListProviders
     effect: (fn) => fn(),
     webServer: { register: (route) => { ctx.__route = route; return () => {}; } },
     connection: { requestRejection: () => undefined },
+    on: (event, fn) => { (ctx.__events ||= {})[event] = fn; },
   };
   mod.apply(ctx, {});
 
@@ -81,7 +82,7 @@ async function boot({ providers, delayMs = 0, infoDelayMs = 0, failListProviders
     ctx.__route.handler(req, res);
   });
 
-  return { request, calls };
+  return { request, calls, emit: (event) => ctx.__events?.[event]?.() };
 }
 
 /* ── 1. concurrency ─────────────────────────────────────────────────────── */
@@ -119,6 +120,31 @@ console.log('\ncache:');
 }
 
 /* ── 3. in-flight coalescing ────────────────────────────────────────────── */
+console.log('\nadapter invalidation:');
+{
+  const { request, calls, emit } = await boot({ providers: ['a', 'b'], delayMs: 0 });
+  await request({ command: 'catalog', sessionId: '' });
+  const before = calls.listModels;
+  await request({ command: 'catalog', sessionId: '' });
+  ok('a second read inside the TTL is cached', calls.listModels === before);
+  emit('llm/adapters-updated');
+  await request({ command: 'catalog', sessionId: '' });
+  ok('llm/adapters-updated drops the cache immediately', calls.listModels === before * 2,
+    'listModels ' + before + ' → ' + calls.listModels);
+}
+
+console.log('\nin-flight invalidation:');
+{
+  const { request, calls, emit } = await boot({ providers: ['a'], delayMs: 30 });
+  const pending = request({ command: 'catalog', sessionId: '' });
+  await sleep(5);
+  emit('llm/adapters-updated');
+  await pending;
+  await request({ command: 'catalog', sessionId: '' });
+  ok('a build started before an invalidation does not seed the cache', calls.listModels === 2,
+    'listModels = ' + calls.listModels);
+}
+
 console.log('\ncoalescing:');
 {
   const { request, calls } = await boot({ providers: ['x', 'y'], delayMs: 30 });

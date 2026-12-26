@@ -2,7 +2,9 @@
  * verify-host.mjs — exercises index.js (the Host half) against stub services and
  * proves the three things a browser round-trip would prove, without the browser:
  *
- *   1. the route registers at exactly /radar/api and refuses non-POST / fenced;
+ *   1. the route registers at exactly /radar/api, declares required admission
+ *      (DSH 0.2.2-rc.2 moved admission off connection.requestRejection), and
+ *      refuses non-POST;
  *   2. `catalog` projects the real llm provider→model tree, keeps only providers
  *      that advertise models, resolves `current` from model/selection events and
  *      falls back to agentDefaultModel, and folds recent routes deduped;
@@ -115,9 +117,6 @@ const ctx = {
   webServer: {
     register: (route) => { ctx.__route = route; return () => {}; },
   },
-  connection: {
-    requestRejection: (req) => (req.headers && req.headers['x-test-fence'] === 'deny' ? 403 : undefined),
-  },
 };
 
 /* The failure diary writes here instead of the owner's real log directory. */
@@ -158,8 +157,10 @@ function call({ method = 'POST', body = {}, headers = {} } = {}) {
   });
 }
 
-const fenced = await call({ headers: { 'x-test-fence': 'deny' } });
-ok('fence rejects with 403', fenced.status === 403 && fenced.body.error === 'forbidden', JSON.stringify(fenced.body));
+/* Admission is a route property now. Omitting it defaults to 'required',
+   which answers the page's own fetch with a plain-text 503 — the exact
+   failure the panel renders as "bad response". */
+ok('declares required admission, so an anonymous caller cannot read the catalog', route.auth === 'required', String(route.auth));
 
 const wrongMethod = await call({ method: 'GET' });
 ok('non-POST answers 405', wrongMethod.status === 405, 'status ' + wrongMethod.status);
@@ -229,6 +230,17 @@ console.log('  select via =', picked.body.via, '| selection =', JSON.stringify(p
 ok('select prefers sessionController.selectModel', picked.body.via === 'controller');
 ok('select forwards reasoningEffort', selectModelCalls.at(-1).reasoningEffort === 'high');
 ok('select echoes the new selection', picked.body.selection.model === 'deepseek-v4.1-flash');
+
+/* A controller that normalises the answer (e.g. an effort the adapter does not
+   carry): the reply must carry what was actually selected, not the request. */
+const originalControllerSelectModel = controllerSelectModel;
+controllerSelectModel = async (request) => ({
+  selected: { provider: request.provider, model: request.model, reasoningEffort: 'medium' },
+});
+const normalized = await call({ body: { command: 'select', sessionId: 'session-live', provider: 'workbuddy', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' } });
+ok('select reports the controller-normalised selection', normalized.body.selection.reasoningEffort === 'medium',
+  JSON.stringify(normalized.body.selection));
+controllerSelectModel = originalControllerSelectModel;
 
 /* Controller gone → append path (no @deepseek-ai/dsh-agent here, so expect
    append-only; append+notice is what a real host resolves). */
@@ -390,6 +402,20 @@ const entry = diaryLines.length === 1 ? JSON.parse(diaryLines[0]) : {};
 ok('diary: the line names the command', entry.command === 'catalog', String(entry.command));
 ok('diary: the line carries the failure message', /agents seam exploded/.test(String(entry.message)), String(entry.message));
 ok('diary: the line is timestamped', typeof entry.at === 'string' && !Number.isNaN(Date.parse(entry.at)), String(entry.at));
+
+/* Client diagnostics: a render error / uncaught handler error is reported by
+   the radar boundary through clientLog and lands in the same diary. */
+{
+  await rm(diaryFile, { force: true });
+  const logged = await call({ body: { command: 'clientLog', where: 'boundary', message: 'TypeError: boom\n  at RadarDock' } });
+  ok('clientLog answers 200', logged.status === 200 && logged.body.ok === true, JSON.stringify(logged.body).slice(0, 120));
+  const lines = await readDiary();
+  const line = lines.length === 1 ? JSON.parse(lines[0]) : {};
+  ok('clientLog writes exactly one diary line', lines.length === 1, 'lines=' + lines.length);
+  ok('clientLog keeps the command, where and stack', line.command === 'client' && line.where === 'boundary' && /TypeError: boom/.test(String(line.message)), JSON.stringify(line).slice(0, 160));
+  const blank = await call({ body: { command: 'clientLog', message: '' } });
+  ok('an empty clientLog writes nothing', blank.status === 200 && (await readDiary()).length === 1, 'status ' + blank.status);
+}
 
 /* A diary that cannot be written must be invisible to the caller. */
 const blocked = join(logDirProbe, 'blocked');

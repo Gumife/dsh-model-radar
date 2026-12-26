@@ -1,13 +1,20 @@
 {
   "name": "dsh-model-radar",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.1-rc.1 <0.3.0-0"
+    "dsh": ">=0.2.2-rc.2 <0.4.0-0"
   },
-  "description": "模型雷达：在输入框下方挂一个旁路入口，按提供方分组浏览全部模型（提供方在左、模型向右展开）；不遮蔽输入框里的官方选择器",
+  "scripts": {
+    "test": "node tests/catalog.mjs && node tests/credits.mjs && node tests/fmt.mjs",
+    "verify:contract": "node verify-host.mjs && node verify-client.mjs",
+    "verify:budget": "node verify-catalog-budget.mjs",
+    "verify": "npm run test && npm run verify:contract && npm run verify:budget && npm run test:dom",
+    "test:dom": "node tests/dom.mjs"
+  },
+  "description": "模型列表：在输入框下方挂一个旁路入口，按提供方分组浏览全部模型（提供方在左、模型向右展开）；不遮蔽输入框里的官方选择器",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -20,7 +27,8 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "dsh": {
     "bundle": {
@@ -51,5 +59,10 @@
     "provider",
     "llm",
     "ui"
-  ]
+  ],
+  "devDependencies": {
+    "jsdom": "^31.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
 }

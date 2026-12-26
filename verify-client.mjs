@@ -68,6 +68,12 @@ const React = {
     props: { ...(props || {}), children: children.length > 1 ? children : children[0] },
   }),
   Fragment: Symbol('Fragment'),
+  Component: class Component {
+    constructor(props) { this.props = props; this.state = {}; }
+    setState(update) {
+      this.state = { ...this.state, ...(typeof update === 'function' ? update(this.state, this.props) : update) };
+    }
+  },
   useState: (init) => {
     const frame = stack[stack.length - 1];
     const i = frame.cursor++;
@@ -76,11 +82,49 @@ const React = {
       frame.slots[i] = typeof next === 'function' ? next(frame.slots[i]) : next;
     }];
   },
-  useEffect: (fn) => {
-    if (!runEffects) return;
-    try { fn(); } catch (e) { effectErrors.push(e); }
+  /* Dependency-aware so a bug that is ABOUT a missing dependency (same route,
+     new effort) is not masked by re-running every effect on every render.
+     The real hook runs after commit; this stub runs during render, so a test
+     that changes an input renders twice to observe the effect's state update. */
+  useEffect: (fn, deps) => {
+    const frame = stack[stack.length - 1];
+    const i = frame.cursor++;
+    const prev = frame.slots[i];
+    const depList = Array.isArray(deps) ? deps : null;
+    const same = prev !== undefined && depList !== null && prev.deps !== null
+      && depList.length === prev.deps.length && depList.every((d, k) => Object.is(d, prev.deps[k]));
+    if (!runEffects) {
+      if (prev === undefined) frame.slots[i] = { deps: depList ? [...depList] : null, ran: false, cleanup: undefined };
+      return;
+    }
+    if (prev !== undefined && prev.ran && same) return;
+    if (prev !== undefined && typeof prev.cleanup === 'function') {
+      try { prev.cleanup(); } catch (e) { effectErrors.push(e); }
+    }
+    let cleanup;
+    try { cleanup = fn(); } catch (e) { effectErrors.push(e); }
+    frame.slots[i] = { deps: depList ? [...depList] : null, ran: true, cleanup: typeof cleanup === 'function' ? cleanup : undefined };
   },
   useCallback: (fn) => fn,
+  useMemo: (fn, deps) => {
+    const frame = stack[stack.length - 1];
+    const i = frame.cursor++;
+    const prev = frame.slots[i];
+    const depList = Array.isArray(deps) ? deps : null;
+    if (prev && prev.memo && depList !== null && prev.deps !== null
+      && depList.length === prev.deps.length && depList.every((d, k) => Object.is(d, prev.deps[k]))) return prev.value;
+    const value = fn();
+    frame.slots[i] = { memo: true, deps: depList ? [...depList] : null, value };
+    return value;
+  },
+  /* The real hook subscribes and re-renders; this stub returns the snapshot
+     on every render and actually calls subscribe, so the suite can prove the
+     radar wired itself to the shared directory store. */
+  useSyncExternalStore: (subscribe, getSnapshot) => {
+    const snap = getSnapshot();
+    try { subscribe(() => {}); } catch (e) { effectErrors.push(e); }
+    return snap;
+  },
   useRef: (init) => {
     const frame = stack[stack.length - 1];
     const i = frame.cursor++;
@@ -193,6 +237,17 @@ const expand = (node, depth = 0) => {
    * portal targets. */
   if (node.__portal) return expand(node.node, depth + 1);
   if (typeof node.type === 'function') {
+    /* Class components (the radar error boundary) render via an instance;
+       function components keep the hook frame. */
+    if (node.type.prototype && (node.type.prototype.isReactComponent || node.type.prototype instanceof React.Component)) {
+      const inst = new node.type(node.props || {});
+      inst.props = node.props || {};
+      inst.state = inst.state || {};
+      inst.setState = (update) => {
+        inst.state = { ...inst.state, ...(typeof update === 'function' ? update(inst.state, inst.props) : update) };
+      };
+      return expand(inst.render(), depth + 1);
+    }
     return withFrame(node.type, () => expand(node.type(node.props || {}), depth + 1));
   }
   if (node.props) {
@@ -269,16 +324,19 @@ if (!/\.mr-pill\.mr-hero\{[^}]*height:28px/.test(src.replace(/\n/g, ' '))) {
 console.log('row baselines = dock 22px / hero 28px');
 
 /*
- * Force the popover open by seeding RadarDock's own state frame. Hook order in
- * RadarDock is: open, busy, triggerRef, popRef, data, error, pos, efforts —
- * a custom hook shares the frame of the component that called it, so
- * useRadar's data/error and usePopoverPlacement's pos land at 4/5/6 and carry {left, bottom, maxHeight}.
+ * Force the popover open by seeding RadarDock's own state frame. Hook slots in
+ * RadarDock are: open, busy, triggerRef, popRef, data, error, generation,
+ * officialDirRef, officialEntry, officialSubscribeEffect, dataMemo, pos,
+ * efforts, selectedRef, ladderEffect, syncEffect,
+ * credits(meta, note, manual, refreshing), loadEffect, listenerEffect,
+ * creditsEffect. A custom hook shares the frame of the component that called
+ * it; useCallback consumes no slot in this stub.
  */
 const dockFrame = frames.find(f => f.slots[0] === false && f.slots[1] === false);
 if (!dockFrame) throw new Error('could not find the dock state frame');
 dockFrame.slots[0] = true;
-dockFrame.slots[6] = { left: 40, bottom: 60, maxHeight: 360 };
-dockFrame.slots[7] = {
+dockFrame.slots[11] = { left: 40, bottom: 60, maxHeight: 360 };
+dockFrame.slots[12] = {
   list: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }],
   currentEffort: 'high',
 };
@@ -309,6 +367,7 @@ dockFrame.slots[4] = {
   ],
   current: { provider: 'workbuddy', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' },
   recent: [{ provider: 'workbuddy', model: 'deepseek-v4.1' }],
+  __sid: 'session-test',
 };
 
 const openTree = expand(dock[0].component(dockProps));
@@ -547,7 +606,22 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
       alpha: avg(g => g.o),
       glow: avg(g => parseFloat(g.glow)),
       run: avg(g => parseFloat(g.run)),
-      dur: avg(g => parseFloat(g.dur)),
+      /* Per-grain, NOT averaged. An average over a growing set drifts even when
+         every individual grain is constant, which is exactly how the first
+         version of the stability check below failed on a correct build
+         (0.858s -> 0.806s was the mean of 8 grains versus the mean of 56).
+         Stability is a claim about each grain, so it has to be measured per
+         grain, over the prefix the two rungs share. */
+      durs: grains.map(g => parseFloat(g.dur)),
+      delays: grains.map(g => parseFloat(g.delay)),
+      /* Identity, not just timing. A grain's POSITION is what the eye tracks
+         across a drag; if the rung reseeds the hash that decides x/y, the whole
+         constellation is re-dealt at the stop boundary and the field appears to
+         jump even though every individual animation kept running. This was a
+         real gap in the first version of this check: putting the rung term back
+         into h1 (which only feeds x/y) left the suite GREEN. */
+      xs: grains.map(g => g.x),
+      ys: grains.map(g => g.y),
     });
   }
 
@@ -562,11 +636,32 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
       }
     }
   }
-  for (let i = 1; i < series.length; i += 1) {
-    if (!(series[i].dur <= series[i - 1].dur)) {
-      throw new Error('particle --dur does not shorten with the rung ('
-        + series[i - 1].dur.toFixed(2) + 's → ' + series[i].dur.toFixed(2)
-        + 's) — a higher rung must run faster, not merely denser');
+  /* --dur must NOT change with the rung, and this replaced the opposite
+     assertion. The old one demanded that every rung run faster, and the
+     mechanism it enforced was the bug users reported as 「滑到中间卡一下」:
+     rung comes from stopAt(knobPct), which is QUANTISED to the stops, so
+     dragging across a midpoint flips it in one frame. A CSS animation RESTARTS
+     when its duration changes, so every grain rewound at that instant.
+     Measured mid-drag on the real component: 17 of 70 grains jumped backwards
+     by more than 8px in one frame (one from 2.6px to 37.1px). The top rung
+     still reads stronger — more grains, brighter, larger — but strength may no
+     longer be bought by changing the period of grains already in flight. */
+  for (const field of ['durs', 'delays', 'xs', 'ys']) {
+    const label = { durs: '--dur', delays: '--delay', xs: 'x position', ys: 'y position' }[field];
+    for (let i = 1; i < series.length; i += 1) {
+      const prev = series[i - 1][field];
+      const cur = series[i][field];
+      const shared = Math.min(prev.length, cur.length);
+      for (let k = 0; k < shared; k += 1) {
+        if (Math.abs(prev[k] - cur[k]) > 1e-6) {
+          throw new Error('grain #' + k + ' ' + label + ' changes with the rung ('
+            + prev[k].toFixed(3) + 's at rung ' + (i - 1) + ' → ' + cur[k].toFixed(3)
+            + 's at rung ' + i + ') — a grain\'s identity must not depend on the'
+            + ' rung. Either it reseeds the field (the constellation is re-dealt at'
+            + ' every stop boundary) or it restarts a running animation; both are'
+            + ' the stutter users report when dragging across a midpoint');
+        }
+      }
     }
   }
 
@@ -620,13 +715,17 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
     throw new Error('glow must be present but small at the floor and at least 2x larger '
       + 'at the ceiling — got ' + first.glow + ' → ' + last.glow);
   }
-  if (!(first.dur / last.dur >= 1.5)) {
-    throw new Error('the top rung is only ' + (first.dur / last.dur).toFixed(2)
-      + 'x faster than the floor (needs >= 1.5x) — tempo would barely change');
-  }
-  console.log('intensity = rises with the rung on count/size/alpha/glow/travel, tempo on --dur ('
+  /* The old tempo check (top rung at least 1.5x faster than the floor) is GONE,
+     and deleting it is the substance of this fix, not collateral: it is the
+     same requirement the per-grain stability loop above now forbids. A ladder
+     that gets faster by shortening --dur must rewind every grain already in
+     flight, because a CSS animation restarts when its duration changes. Speed
+     was never worth that. Strength is carried by count, size, alpha and glow —
+     all of which the loop above still asserts must rise. */
+  console.log('intensity = rises with the rung on count/size/alpha/glow/travel, and --dur/--delay'
+    + ' are per-grain constants ('
     + first.count + '→' + last.count + ' grains, ' + first.size.toFixed(2) + '→'
-    + last.size.toFixed(2) + 'px, ' + first.dur.toFixed(2) + '→' + last.dur.toFixed(2) + 's)');
+    + last.size.toFixed(2) + 'px, period ' + first.durs[0].toFixed(2) + 's held)');
 }
 
 /* ── Spring physics: the knob must arrive, not oscillate ──────────────────
@@ -971,8 +1070,51 @@ if (!/@keyframes mr-sway\{[^}]*translate:0 calc\(var\(--bob/.test(src.replace(/\
     }
   }
 
+  /* 5. Every rail-level layer must carry --hot ITSELF.
+     This is the subtle sibling of rule 4, and it shipped broken: .fill sets
+     --hot inline, custom properties inherit DOWN the tree, and .nozzle/.spill/
+     .ring are SIBLINGS of .fill rather than children — so a rail-level layer
+     that does not set the property falls back to var(--hot, 0) and renders at
+     opacity 0. Present in the DOM, costing a paint, invisible.
+     Caught on the real component: .nozzle computed opacity 0 while .spill and
+     .ring, written two lines away, computed 1.00. Static check because the
+     defect is a missing style key, not a wrong number. */
+  /* 6. Every @keyframes name must be declared exactly ONCE.
+     Two blocks with the same name do not merge — the later one silently
+     replaces the earlier — and nothing warns. That is how the hot end's
+     scaleX breathing died: .mr-refresh:disabled was given a keyframes also
+     called mr-breathe, declared after the burn glow's, so the burn glow ran
+     the refresh pulse instead. Measured before the fix: across 24 consecutive
+     frames the ::after transform stayed at exactly 1.0 while only opacity
+     moved. The two animations were never meant to be related. */
+  const kfNames = (src.match(/@keyframes\s+[A-Za-z0-9_-]+/g) || [])
+    .map(s => s.replace(/@keyframes\s+/, ''));
+  const seenKf = new Set();
+  for (const name of kfNames) {
+    if (seenKf.has(name)) {
+      throw new Error('@keyframes ' + name + ' is declared more than once — the later '
+        + 'block silently replaces the earlier one, so whichever animation it was '
+        + 'written for stops running its own keyframes');
+    }
+    seenKf.add(name);
+  }
+
+  const railLayers = ['nozzle', 'spill', 'ring'];
+  for (const cls of railLayers) {
+    const at = src.indexOf("className: '" + cls + "'");
+    if (at < 0) continue;
+    const window = src.slice(at, at + 340);
+    if (window.indexOf("'--hot'") < 0) {
+      throw new Error('the rail-level .' + cls + ' does not set --hot - custom properties '
+        + 'inherit down the tree, so as a SIBLING of .fill it can never read the '
+        + 'value .fill sets, and the layer renders at opacity 0 while looking '
+        + 'present in the DOM');
+    }
+  }
+
   console.log('depth = ramp starts at V ' + firstLum.toFixed(0) +
-    '/255, .volume shading present and ungated, spill/nozzle live on the rail');
+    '/255, .volume shading present and ungated, spill/nozzle/ring live on the rail' +
+    ' and each carries its own --hot');
 }
 
 /* Effort picks must be optimistic. Both surfaces had the same bug: setEfforts
@@ -1083,14 +1225,15 @@ delete dockFrame.slots[4].current;
 dockFrame.slots[4].current = { provider: 'workbuddy', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' };
 
 /*
- * Credits badge. useCredits appends slots 8..11 AFTER the shipped eight, so
- * seeding slot 8 with a snapshot is enough to drive the whole badge path — and
- * leaving it unset (the case above) must render no badge at all, which is what
- * the run above proved by still passing.
+ * Credits badge. useCredits' hooks (meta, note, manual, refreshing) live in
+ * slots 16..19 after the official-directory / effort / effect hooks, so seeding
+ * slot 16 with a snapshot is enough to drive the whole badge path — and leaving
+ * it unset (the case above) must render no badge at all, which is what the run
+ * above proved by still passing.
  */
 const now = Date.now();
 const DAY = 86400000;
-dockFrame.slots[8] = {
+dockFrame.slots[16] = {
   ok: true, missing: false, path: '/tmp/latest.json',
   snapshot: {
     /* Deliberately a 15-day snapshot even though the panel now speaks in 3
@@ -1362,7 +1505,7 @@ if (classesOf(healthyTree).some(c => c === 'mr-fails')) {
 }
 
 /*
- * Lazy loading. The pill reads "模型雷达" and the route lives only in its title,
+ * Lazy loading. The pill reads "模型列表" and the route lives only in its title,
  * so a mount-time catalog read bought nothing and cost two round trips per
  * mounted session. The effect stubs above are no-ops, so assert on the source:
  * no effect may call load() without first testing `open`.
@@ -1422,7 +1565,7 @@ console.log('placement = flips down when the row is near the top, otherwise anch
  * them throws.
  */
 const fetched = [];
-const snapshot = dockFrame.slots[8].snapshot;
+const snapshot = dockFrame.slots[16].snapshot;
 const catalog = dockFrame.slots[4];
 globalThis.fetch = async (url, init) => {
   const body = JSON.parse(init.body);
@@ -1579,5 +1722,127 @@ if (awaySteals) {
   throw new Error('the away (click-outside) handler returns focus — it must leave focus where the user clicked');
 }
 console.log('dismissal = Esc returns focus to the trigger, click-outside leaves it alone');
+
+
+/* ── fallback catalog: an older response must never overwrite a newer one ──
+ * The shared-directory integration is temporarily disabled (real-host render
+ * crash after wheel scroll); the radar reads /radar/api again. The request
+ * generation guard still keeps a slow older response from winning. */
+{
+  dockFrame.slots[4] = null;
+  dockFrame.slots[5] = '';
+  const originalFetch = globalThis.fetch;
+  const pendingCatalogs = [];
+  const renderDock = () => expand(dock[0].component(dockProps));
+  globalThis.fetch = (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.command === 'catalog') return new Promise((resolve) => { pendingCatalogs.push(resolve); });
+    return Promise.resolve({ json: async () => ({ ok: true, missing: false, path: '/tmp/latest.json', snapshot, efforts: [], defaultEffort: null }) });
+  };
+  renderDock();
+  /* A real second load: quick close/reopen while the first read is in flight. */
+  dockFrame.slots[0] = false;
+  renderDock();
+  dockFrame.slots[0] = true;
+  renderDock();
+  if (pendingCatalogs.length !== 2) throw new Error('expected two concurrent fallback catalog reads, got ' + pendingCatalogs.length);
+  pendingCatalogs[1]({ json: async () => ({ ok: true, providers: [{ provider: 'fresh', name: 'Fresh', models: [{ id: 'new-model', name: 'New Model' }] }], current: { provider: 'fresh', model: 'new-model' }, recent: [] }) });
+  await new Promise(r => setTimeout(r, 0));
+  pendingCatalogs[0]({ json: async () => ({ ok: true, providers: [{ provider: 'stale', name: 'Stale', models: [{ id: 'old-model', name: 'Old Model' }] }], current: { provider: 'stale', model: 'old-model' }, recent: [] }) });
+  await new Promise(r => setTimeout(r, 0));
+  const afterStale = textOf(renderDock()).join(' ');
+  if (!afterStale.includes('Fresh') || afterStale.includes('Stale')) {
+    throw new Error('an older fallback catalog response overwrote the newer one — stale display is back');
+  }
+  globalThis.fetch = originalFetch;
+  ctx.get = () => undefined;
+  console.log('fallback catalog = stale response ignored; newer response wins');
+}
+
+/* ── shared official directory: render from the snapshot and follow it ── */
+{
+  const officialState = (over) => ({
+    current: { provider: 'workbuddy', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' },
+    routable: true,
+    groups: [
+      { id: 'workbuddy', name: 'WorkBuddy', models: [{ id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', badge: { text: { en: 'Beta', zh: '测试' }, tone: 'info' }, reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' } }] },
+      { id: 'zhipu', name: 'Zhipu', models: [{ id: 'glm-5.3', name: 'glm-5.3' }] },
+    ],
+    failures: [], status: 'ready', pending: null, error: null, ...over,
+  });
+  let officialSnap = officialState();
+  const subs = new Set();
+  const selects = [];
+  const fakeDir = {
+    store: { getSnapshot: () => officialSnap, subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); } },
+    load: async () => officialSnap,
+    select: async (selection) => { selects.push(selection); return { ok: true }; },
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse((init && init.body) || '{}');
+    if (body.command === 'catalog') return { ok: true, json: async () => ({ ok: true, providers: [{ provider: 'hostonly', name: 'HostOnly', models: [{ id: 'host-model', name: 'Host Model' }] }], current: { provider: 'hostonly', model: 'host-model' }, recent: [], failures: [] }) };
+    if (body.command === 'credits') return { ok: true, json: async () => ({ ok: true, missing: true }) };
+    return { ok: true, json: async () => ({ ok: true, efforts: [], defaultEffort: null }) };
+  };
+  ctx.get = (name) => (name === 'modelDirectories' ? { directoryFor: () => fakeDir } : undefined);
+  dockFrame.slots[0] = true;
+  dockFrame.slots[4] = null;
+  dockFrame.slots[5] = '';
+  const renderDock = () => expand(dock[0].component(dockProps));
+  renderDock();                 /* pins the directory, subscribes, reads the snapshot */
+  if (!subs.size) throw new Error('the radar never subscribed to the shared model directory');
+  let tree = renderDock();      /* the subscription entry is visible now */
+  let text = textOf(tree).join(' ');
+  if (!text.includes('WorkBuddy') || !text.includes('Zhipu')) throw new Error('shared directory providers were not rendered');
+  if (text.includes('HostOnly')) throw new Error('the radar rendered the private host catalog instead of the shared directory');
+  /* badge.text is a LocalizedText in the raw catalog; rendering the object is React #31. */
+  if (!text.includes('测试')) throw new Error('a LocalizedText badge was not resolved to a string: ' + text.slice(0, 200));
+  const curText = (t) => collectByClass(t, c => /\bmr-model\b/.test(c) && /\bcur\b/.test(c)).map(n => textOf(n).join(' ')).join('|');
+  if (!curText(tree).includes('deepseek-v4.1-flash')) throw new Error('the current model is not marked from the shared directory: ' + curText(tree));
+  /* An external change (official selector / host projection) reaches the panel through the subscription. */
+  officialSnap = officialState({ current: { provider: 'zhipu', model: 'glm-5.3' } });
+  for (const fn of [...subs]) fn();
+  renderDock();
+  tree = renderDock();
+  if (!curText(tree).includes('glm-5.3')) throw new Error('the radar did not follow the shared current selection: ' + curText(tree));
+  /* Picking a model goes through directory.select, not /radar/api select. */
+  const row = collectByClass(tree, c => /\bmr-model\b/.test(c)).find(n => textOf(n).join(' ').includes('glm-5.3'));
+  if (!row || typeof row.props.onClick !== 'function') throw new Error('could not find the glm-5.3 model row to click');
+  row.props.onClick();
+  await new Promise(r => setTimeout(r, 0));
+  if (!selects.some(s => s.provider === 'zhipu' && s.model === 'glm-5.3')) throw new Error('model pick did not go through directory.select: ' + JSON.stringify(selects));
+  globalThis.fetch = originalFetch;
+  console.log('shared directory = rendered, subscribed, followed external selection, picks go through directory.select');
+}
+
+/* ── error boundary: a render error keeps a pill on screen and reports it ── */
+{
+  const el = dock[0].component(dockProps);
+  const Boundary = el.type;
+  if (typeof Boundary !== 'function' || typeof Boundary.getDerivedStateFromError !== 'function') {
+    throw new Error('the dock entry is not wrapped in an error boundary');
+  }
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { calls.push(JSON.parse((init && init.body) || '{}')); return { ok: true, json: async () => ({ ok: true }) }; };
+  const inst = new Boundary(el.props);
+  inst.props = el.props;
+  inst.state = { error: null, show: false };
+  inst.setState = (update) => { inst.state = { ...inst.state, ...(typeof update === 'function' ? update(inst.state, inst.props) : update) }; };
+  const boom = new Error('boom-from-render');
+  inst.state = { ...inst.state, ...Boundary.getDerivedStateFromError(boom) };
+  inst.componentDidCatch(boom, { componentStack: ' at RadarDock' });
+  const fallback = expand(inst.render());
+  const pill = collectByClass(fallback, c => /\bmr-pill\b/.test(c));
+  if (pill.length !== 1) throw new Error('the error boundary did not keep a pill visible');
+  if (!textOf(fallback).join(' ').includes('模型列表')) throw new Error('the fallback pill lost its label');
+  pill[0].props.onClick();
+  if (!textOf(expand(inst.render())).join(' ').includes('boom-from-render')) throw new Error('clicking the fallback pill does not show the error');
+  await new Promise(r => setTimeout(r, 0));
+  if (!calls.some(c => c.command === 'clientLog' && /boom-from-render/.test(c.message || ''))) throw new Error('the boundary did not report the error through clientLog');
+  globalThis.fetch = originalFetch;
+  console.log('error boundary = pill kept, error shown on click, clientLog reported');
+}
 
 console.log('\nOK — client half parses, registers the bypass entry on both the composer dock and the new-session row, shadows nothing, matches each row\'s baseline, loads lazily, renders closed and open.');

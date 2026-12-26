@@ -1,7 +1,7 @@
 /**
  * dsh-model-radar — Host half.
  *
- * Owns one fenced HTTP route, /radar/api, with five commands:
+ * Owns one HTTP route, /radar/api, with five commands:
  *   catalog  — every provider and its advertised models, plus the session's
  *              current selection and its recent routes (folded from the log).
  *   select   — commit a model switch for one session. Primary path: the host
@@ -34,7 +34,12 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const name = 'dsh-model-radar';
-const inject = ['webServer', 'sessions', 'connection'];
+/* Only the route owner is required at apply() time. llm, agents,
+   agentDefaultModel and sessionController are read lazily through ctx.get()
+   inside handlers, so they are not injected. `connection` is gone: DSH
+   0.2.2-rc.2 removed connection.requestRejection and moved request admission
+   onto the route itself (see `auth` in apply()). */
+const inject = ['webServer'];
 
 /* Two different budgets, deliberately separate.
 
@@ -226,25 +231,36 @@ async function buildCatalog(ctx) {
 /* The provider→model tree changes on the order of minutes, not milliseconds,
    while the panel asks for it on every open. Cache it briefly, and coalesce
    concurrent readers onto one in-flight build so opening the panel twice in
-   quick succession cannot fan out into two full provider sweeps. */
+   quick succession cannot fan out into two full provider sweeps. The cache is
+   also invalidated by the host's adapter-topology event, and a build started
+   before an invalidation may not write its (now stale) answer back. */
 const CATALOG_TTL_MS = 30_000;
+let catalogGeneration = 0;
 let catalogCache = { at: 0, result: null, inflight: undefined };
+
+function invalidateCatalogCache() {
+  catalogGeneration += 1;
+  catalogCache = { at: 0, result: null, inflight: undefined };
+}
 
 async function catalogProviders(ctx) {
   const fresh = catalogCache.result !== null && Date.now() - catalogCache.at < CATALOG_TTL_MS;
   if (fresh) return catalogCache.result;
   if (catalogCache.inflight !== undefined) return catalogCache.inflight;
+  const generation = catalogGeneration;
   const inflight = buildCatalog(ctx)
     .then((result) => {
       /* An empty sweep is usually a transient seam failure, not "the user has
          no models" — do not pin that answer for a whole TTL. */
-      catalogCache = result.providers.length === 0
-        ? { at: 0, result: null, inflight: undefined }
-        : { at: Date.now(), result, inflight: undefined };
+      if (generation === catalogGeneration) {
+        catalogCache = result.providers.length === 0
+          ? { at: 0, result: null, inflight: undefined }
+          : { at: Date.now(), result, inflight: undefined };
+      }
       return result;
     })
     .catch(() => {
-      catalogCache = { at: 0, result: null, inflight: undefined };
+      if (generation === catalogGeneration) catalogCache = { at: 0, result: null, inflight: undefined };
       return { providers: [], failures: [] };
     });
   catalogCache.inflight = inflight;
@@ -604,8 +620,14 @@ async function handleSelect(ctx, body) {
   const controller = ctx.get('sessionController');
   if (controller?.selectModel !== undefined) {
     try {
-      await controller.selectModel({ sessionId, provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) });
-      return { ok: true, selection, via: 'controller' };
+      const result = await controller.selectModel({ sessionId, provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) });
+      /* The controller normalises the request (e.g. an effort the adapter does
+         not carry). Report what it actually selected, not what was asked for. */
+      const selected = result && typeof result === 'object' && result.selected
+        && typeof result.selected.provider === 'string' && typeof result.selected.model === 'string'
+        ? result.selected
+        : selection;
+      return { ok: true, selection: selected, via: 'controller' };
     } catch (error) {
       return { error: `selectModel failed: ${error instanceof Error ? error.message : String(error)}`, status: 500 };
     }
@@ -637,13 +659,24 @@ async function handleSelect(ctx, body) {
 }
 
 export function apply(ctx, config) {
-  const fence = (req) => ctx.connection.requestRejection(req) === undefined;
-
+  /* Adapter topology changed (provider added/replaced/removed): drop the
+     cached provider sweep so the next open sees it immediately. */
+  if (typeof ctx.on === 'function') {
+    ctx.on('llm/adapters-updated', () => { invalidateCatalogCache(); });
+  }
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/radar/api',
+    /* DSH 0.2.2-rc.2 deleted connection.requestRejection and moved admission
+       into the WebServer route, where an undeclared route defaults to
+       'required'. Before that removal the old fence answered 401 to an
+       untrusted caller — the route was never meant to be open, so 'required'
+       is the pre-0.2.2 intent written down, not a widening. The panel's own
+       fetch is same-origin and carries the caller's identity, so it keeps
+       working; an unauthenticated local process can no longer read the model
+       catalog or the account's credit snapshot. */
+    auth: 'required',
     handler: async (req, res) => {
-      if (!fence(req)) return json(res, 403, { ok: false, error: 'forbidden' });
       if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
       let body;
       try { body = await readJsonBody(req); }
@@ -707,6 +740,19 @@ export function apply(ctx, config) {
              in the plugin that reaches upstream leaves no trace when it fails. */
           if (refreshed.ok === false) logFailure('creditsRefresh', { message: refreshed.error ?? 'refresh failed' });
           return json(res, 200, refreshed);
+        }
+        /* Client-side diagnostics: a render error or an uncaught handler error
+           the panel could not show anywhere. One best-effort NDJSON line in
+           the plugin diary; the reply never echoes the payload back. */
+        if (body.command === 'clientLog') {
+          const message = typeof body.message === 'string' ? body.message.slice(0, 4000) : '';
+          if (message !== '') {
+            logFailure('client', {
+              where: typeof body.where === 'string' ? body.where.slice(0, 80) : 'client',
+              message,
+            });
+          }
+          return json(res, 200, { ok: true });
         }
         return json(res, 400, { ok: false, error: 'unknown command' });
       } catch (error) {

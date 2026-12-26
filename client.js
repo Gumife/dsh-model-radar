@@ -58,7 +58,7 @@ window.__ModuleLoader__.load({
 
     /*
      * ── 交付开关（HANDOFF 优先级①）──────────────────────────────────────────
-     * false（本版默认）— 只做旁路入口：模型雷达住在 conversation.composer.dock，
+     * false（本版默认）— 只做旁路入口：模型列表住在 conversation.composer.dock，
      *                    官方模型按钮（shipped-ui / Kb）完整保留、不被遮蔽。
      * true            — 额外注册 conversation.input.model，接管官方席位。
      *
@@ -133,7 +133,7 @@ window.__ModuleLoader__.load({
    radius read as wrong (8px looks tighter on a taller box). So: 22px box,
    radius stays --dsw-radius-sm to match the context meter in the same row,
    no border, and the hover/expanded fill is --dsw-alias-interactive-bg-hover.
-   The label stays just "模型雷达": the shipped trigger elsewhere already names
+   The label stays just "模型列表": the shipped trigger elsewhere already names
    the live model and effort. */
 .mr-pill{display:inline-flex;align-items:center;gap:4px;box-sizing:border-box;
   height:22px;max-width:320px;
@@ -1070,8 +1070,14 @@ window.__ModuleLoader__.load({
 /* While a refresh is in flight the button says so; a slow pulsing opacity makes
    "still working" visible without animating the label itself (which would
    reflow the footer on every cycle). */
-.mr-refresh:disabled{animation:mr-breathe 1.4s var(--mr-ease) infinite}
-@keyframes mr-breathe{0%,100%{opacity:.55}50%{opacity:.85}}
+/* Named mr-refresh-pulse, NOT mr-breathe. Two @keyframes blocks with the same
+   name do not merge — the later one silently replaces the earlier — and this
+   one was added AFTER the burn glow's mr-breathe, so it won: the hot end's
+   scaleX breathing was dead. Measured before the fix: across 24 consecutive
+   frames the ::after transform stayed at exactly 1.0 while only opacity moved,
+   i.e. the 0.92→1.08 breath the layer was written for never ran. */
+.mr-refresh:disabled{animation:mr-refresh-pulse 1.4s var(--mr-ease) infinite}
+@keyframes mr-refresh-pulse{0%,100%{opacity:.55}50%{opacity:.85}}
 `;
 
     /* Host Tag tones we have a palette for. Anything else falls back to the
@@ -1527,12 +1533,21 @@ window.__ModuleLoader__.load({
         ];
         const out = [];
         for (let i = 0; i < count; i += 1) {
-          /* Three independent hashes per grain. sin() is a cheap deterministic
-             scrambler here, not a model of anything. */
-          const h1 = Math.sin((i + 1) * 12.9898 + rung * 78.233) * 43758.5453;
-          const h2 = Math.sin((i + 1) * 39.3468 + rung * 11.135) * 24634.6345;
-          const h3 = Math.sin((i + 1) * 4.898 + rung * 31.77) * 12345.6789;
-          const h4 = Math.sin((i + 1) * 7.3127 + rung * 5.117) * 19876.4321;
+          /* RUNG-FREE hashes. The rung term that used to be here
+             (… + rung * 78.233) was the second half of the mid-drag stutter,
+             and the worse half. rung = stopAt(knobPct) is QUANTISED, so
+             crossing a stop boundary changed every one of these four draws at
+             once — which moves x, y, radius, alpha, duration, delay AND the
+             spark/core promotions in a single frame. The field did not merely
+             hitch, it was re-dealt: same grains, different constellation.
+             Nothing about a grain's identity may depend on the rung; the rung
+             is only allowed to scale the field (count, gains, thresholds) and
+             the promotions are decided against the SAME draw so the grains
+             that were already burning keep burning. */
+          const h1 = Math.sin((i + 1) * 12.9898) * 43758.5453;
+          const h2 = Math.sin((i + 1) * 39.3468) * 24634.6345;
+          const h3 = Math.sin((i + 1) * 4.898) * 12345.6789;
+          const h4 = Math.sin((i + 1) * 7.3127) * 19876.4321;
           const f1 = h1 - Math.floor(h1);
           const f2 = h2 - Math.floor(h2);
           const f3 = h3 - Math.floor(h3);
@@ -1573,12 +1588,20 @@ window.__ModuleLoader__.load({
              the top, so the top rung runs visibly faster and not merely denser.
              Delays are negative so the field is already mid-flight on mount
              instead of all grains starting together. */
-          /* Tempo: 1.0x at the floor down to 0.55x at the ceiling. The old
-             slope bottomed out at 0.62x over five stops, which is under one
-             second of difference across the whole ladder — present in the
-             style attribute, absent to the eye. */
-          const speed = 1 - heat * 0.45;
-          const dur = mix(band.dur, f3) * speed;
+          /* Tempo comes from the grain's OWN hash and NOTHING else.
+             It used to be multiplied by (1 - heat*0.45) so the field sped up
+             with the rung, and that single term was the 「滑到中间卡一下」
+             stutter the user reported. rung = stopAt(knobPct), i.e. it is
+             QUANTISED to the stops, so dragging across a midpoint flips it in
+             one frame; every grain's animation-duration then changes at once,
+             and a running CSS animation RESTARTS when its duration changes.
+             Measured on the real component mid-drag: changing --dur moved 17 of
+             70 grains BACKWARDS by more than 8px in a single frame (one went
+             2.6 -> 37.1), which is precisely a one-frame hitch at the middle of
+             the track. Speed is therefore no longer a ladder dimension. The top
+             rung still reads faster because it holds more grains, brighter; what
+             it must not do is rewind the ones already in flight. */
+          const dur = mix(band.dur, f3);
           out.push({
             /* x starts in the left 85% so a grain has the whole capsule still
                ahead of it to cross; y is spread over the full height because
@@ -1788,8 +1811,20 @@ window.__ModuleLoader__.load({
             : null,
           /* The source at the trailing edge. On the rail for the same reason
              the spill is: it has to be drawable outside the capsule. */
+          /* --hot is REQUIRED here, not decorative. .nozzle is a child of
+             .mr-rail, and the --hot custom property is set inline on the .fill
+             child — custom properties inherit DOWN the tree, so a sibling of
+             .fill does not see it. Without this the declaration falls back to
+             var(--hot, 0) and the whole layer renders at opacity 0: present in
+             the DOM, in the accessibility tree, costing a paint, and invisible.
+             Measured before the fix: computed --hot "(empty->fallback 0)",
+             computed opacity "0", while .spill and .ring two lines below — the
+             same kind of rail-level child — read 1.00 and painted normally. */
           energy.hot > 0
-            ? h('span', { className: 'nozzle', style: { '--edge-x': clampPct(knobPct) + '%' } })
+            ? h('span', { className: 'nozzle', style: {
+              '--edge-x': clampPct(knobPct) + '%',
+              '--hot': energy.hot.toFixed(2),
+            } })
             : null,
           /* Light escaping the capsule onto the popover. On the rail so it is
              not clipped by the fill, and NOT inside the energy layer's ring
@@ -1873,17 +1908,196 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /*
+     * DSH's shared per-session model directory (ctx.modelDirectories) is the
+     * ONE state both shipped selectors render from: it subscribes to catalog
+     * and selection-projection updates and serialises selections behind a
+     * generation guard. Prefer it whenever the host offers it; older hosts (or
+     * scopes without a binding) fall back to the /radar/api catalog below.
+     */
+    /* The shared directory is enabled again. The first attempt unmounted the
+       radar slot in the real host after a wheel scroll; local React 19 / jsdom
+       never reproduced it. This version pins the directory instance, subscribes
+       with a plain effect instead of useSyncExternalStore, degrades to
+       /radar/api on any bad snapshot, and is wrapped in RadarBoundary so an
+       error can never take the pill off screen again. */
+    const USE_SHARED_DIRECTORY = true;
+
+    function directoryFrom(hostCtx, sessionId) {
+      if (!USE_SHARED_DIRECTORY) return null;
+      if (!hostCtx || !sessionId) return null;
+      try {
+        const service = typeof hostCtx.get === 'function' ? hostCtx.get('modelDirectories') : hostCtx.modelDirectories;
+        if (!service || typeof service.directoryFor !== 'function') return null;
+        return service.directoryFor(sessionId) || null;
+      } catch {
+        return null;
+      }
+    }
+
+    /*
+     * One pinned directory per (hostCtx, sessionId). Resolving through the
+     * resolver on every render meant a cache miss produced a fresh object on
+     * every render; the load effect keyed on that identity then re-ran after
+     * each render (load -> store.set -> render -> new identity -> load ...),
+     * which ends in React unmounting the slot. Pinning makes the identity
+     * stable for the life of the session; null (service absent / session not
+     * bound yet) is retried lazily on later renders.
+     */
+    function useOfficialDirectory(hostCtx, sessionId) {
+      const pin = React.useRef({ ctx: null, key: null, dir: null });
+      const key = sessionId || '';
+      if (pin.current.ctx !== hostCtx || pin.current.key !== key || pin.current.dir === null) {
+        pin.current = { ctx: hostCtx, key, dir: directoryFrom(hostCtx, sessionId) };
+      }
+      const dir = pin.current.dir;
+      const [entry, setEntry] = React.useState(null);
+      React.useEffect(() => {
+        if (!dir || !dir.store || typeof dir.store.subscribe !== 'function') { setEntry(null); return undefined; }
+        let alive = true;
+        const read = () => {
+          if (!alive) return;
+          try {
+            const next = { dir, value: dir.store.getSnapshot() };
+            setEntry(prev => (prev && prev.dir === dir && prev.value === next.value ? prev : next));
+          } catch { /* a broken store must not take the slot down */ }
+        };
+        read();
+        let off;
+        try { off = dir.store.subscribe(read); } catch { off = undefined; }
+        return () => {
+          alive = false;
+          try { if (typeof off === 'function') off(); } catch { /* already detached */ }
+        };
+      }, [dir]);
+      const state = entry && entry.dir === dir ? entry.value : null;
+      return { dir, state: state || null };
+    }
+
+    /*
+     * Official catalog text is a LocalizedText: a plain string OR a map like
+     * { en, zh }. The host's /radar/api catalog already flattens badges to
+     * literal strings, but the shared ModelDirectory carries the raw models —
+     * and React refuses an object as a child (error #31, keys {en, zh}).
+     * Resolve through the host's locale service when present; otherwise pick
+     * the document language, then Chinese, then English.
+     */
+    function localizerOf(hostCtx) {
+      try {
+        const locale = hostCtx && (typeof hostCtx.get === 'function' ? hostCtx.get('locale') : hostCtx.locale);
+        if (locale && typeof locale.resolveText === 'function') {
+          return (text) => {
+            if (typeof text === 'string') return text;
+            try { return String(locale.resolveText(text) || ''); } catch { return ''; }
+          };
+        }
+      } catch { /* fall through to the local picker */ }
+      return (text) => {
+        if (typeof text === 'string') return text;
+        if (!text || typeof text !== 'object') return '';
+        const lang = (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang)
+          ? String(document.documentElement.lang).toLowerCase().split('-')[0] : 'zh';
+        for (const key of [lang, 'zh', 'en']) {
+          if (typeof text[key] === 'string') return text[key];
+        }
+        for (const value of Object.values(text)) { if (typeof value === 'string') return value; }
+        return '';
+      };
+    }
+
+    function plainText(value, resolve) {
+      if (typeof value === 'string') return value;
+      if (value && typeof value === 'object') return resolve(value) || '';
+      return '';
+    }
+
+    /*
+     * Overlay the official directory (membership, order, current/pending
+     * selection, failures) on top of the radar's own catalog (context window,
+     * input modalities, recent routes). The official snapshot wins wherever
+     * both carry a field; the host-only fields fill the gaps. Every text field
+     * is flattened to a string before it can reach React (badge.text is a
+     * LocalizedText in the raw catalog).
+     */
+    function mergeDirectory(official, host, resolveText) {
+      if (!official) return host;
+      const resolve = typeof resolveText === 'function' ? resolveText : (v => (typeof v === 'string' ? v : ''));
+      const extras = new Map();
+      if (host && Array.isArray(host.providers)) {
+        for (const p of host.providers) {
+          for (const m of (p.models || [])) extras.set(p.provider + '/' + m.id, m);
+        }
+      }
+      const groups = Array.isArray(official.groups) ? official.groups : [];
+      const providers = groups.map(g => ({
+        provider: g.id,
+        name: plainText(g.name, resolve) || g.id,
+        models: (g.models || []).map(m => {
+          const extra = extras.get(g.id + '/' + m.id) || {};
+          const out = { ...extra, ...m, id: m.id, name: plainText(m.name, resolve) || extra.name || m.id };
+          if (m.description !== undefined) out.description = plainText(m.description, resolve);
+          if (m.badge && typeof m.badge === 'object') {
+            const text = plainText(m.badge.text, resolve);
+            if (text !== '') out.badge = { ...m.badge, text };
+            else if (extra.badge) out.badge = extra.badge;
+            else delete out.badge;
+          }
+          return out;
+        }),
+      }));
+      const globalWarnings = host && Array.isArray(host.failures)
+        ? host.failures.filter(f => f && typeof f.id === 'string' && f.id.charAt(0) === '*')
+        : [];
+      const failures = (Array.isArray(official.failures) ? official.failures : []).map(f => ({
+        ...f,
+        name: plainText(f && f.name, resolve),
+        message: plainText(f && f.message, resolve),
+      }));
+      return {
+        ...(host || {}),
+        providers,
+        failures: [...failures, ...globalWarnings],
+        recent: host && Array.isArray(host.recent) ? host.recent : [],
+        current: official.pending || official.current || null,
+        error: typeof official.error === 'string' ? official.error : (official.error ? plainText(official.error, resolve) : null),
+      };
+    }
+
+    function remoteErrorText(result) {
+      const error = result && result.error;
+      if (!error) return 'select failed';
+      if (typeof error === 'string') return error;
+      return error.code ? error.code + ': ' + (error.message || '') : String(error.message || error);
+    }
+
+    function modelReasoningOf(data, cur) {
+      if (!data || !cur || !Array.isArray(data.providers)) return null;
+      const group = data.providers.find(p => p.provider === cur.provider);
+      const model = group && Array.isArray(group.models) ? group.models.find(m => m.id === cur.model) : null;
+      return model && model.reasoning && Array.isArray(model.reasoning.efforts) ? model.reasoning : null;
+    }
+
     function useRadar(sessionId) {
       const [data, setData] = React.useState(null);
       const [error, setError] = React.useState('');
+      const generation = React.useRef(0);
+      const sid = sessionId || '';
       const load = React.useCallback(async () => {
+        const mine = ++generation.current;
         try {
-          const body = await api('catalog', { sessionId: sessionId || '' });
-          setData(body);
+          const body = await api('catalog', { sessionId: sid });
+          /* Latest request wins: a slower earlier response must not overwrite it. */
+          if (mine !== generation.current) return;
+          setData({ ...body, __sid: sid });
           setError('');
-        } catch (e) { setError(String(e && e.message ? e.message : e)); }
-      }, [sessionId]);
-      return { data, setData, error, setError, load };
+        } catch (e) {
+          if (mine === generation.current) setError(String(e && e.message ? e.message : e));
+        }
+      }, [sid]);
+      /* The payload is tagged with its session so a closed-panel session switch
+         never shows the previous session's recent list or fallback selection. */
+      const visible = data && data.__sid === sid ? data : null;
+      return { data: visible, setData, error, setError, load };
     }
 
     /*
@@ -2373,37 +2587,51 @@ window.__ModuleLoader__.load({
     }
 
     /** Reasoning ladder for the current route (host model info, never hardcoded). */
-    function useEfforts(current) {
-      const [efforts, setEfforts] = React.useState({ list: [], currentEffort: null });
+    function useEfforts(current, reasoning) {
+      const [efforts, setEfforts] = React.useState({ list: [], currentEffort: null, defaultEffort: null });
       const provider = current ? current.provider : null;
       const model = current ? current.model : null;
+      const selected = current && typeof current.reasoningEffort === 'string' && current.reasoningEffort !== ''
+        ? current.reasoningEffort : null;
+      const selectedRef = React.useRef(selected);
+      selectedRef.current = selected;
+
       /*
-       * The ladder belongs to the ROUTE, so the fetch is keyed by provider and
-       * model only. Keying it by `current.reasoningEffort` as well made every
-       * effort pick re-run this effect: pickEffort updates `current`, the
-       * dependency changed, and the same unchanged ladder was fetched again —
-       * one wasted round trip per chip press. The selected effort is tracked
-       * locally by pickEffort, so it only has to seed from the host once per
-       * route. Capture it when the request starts instead of closing over
-       * `current`, which would otherwise be stale now that effort is not a dep.
+       * The ladder belongs to the ROUTE: fetch it once per provider/model, or
+       * read the reasoning metadata the official directory already carries.
+       * The selected rung is NOT a fetch key — changing effort must not refetch
+       * the same ladder, and the displayed rung must follow the host when it
+       * changes without a route change (external switch, default, normalise).
        */
-      const effortAtRequest = current ? current.reasoningEffort : null;
       React.useEffect(() => {
-        if (!provider || !model) { setEfforts({ list: [], currentEffort: null }); return; }
+        if (!provider || !model) { setEfforts({ list: [], currentEffort: null, defaultEffort: null }); return; }
         let dead = false;
+        setEfforts({ list: [], currentEffort: selectedRef.current || null, defaultEffort: null });
+        const seed = (info) => {
+          /* Wire shape is { id, name } — the visible chip text is the host's
+             own label (e.g. 轻度/中度), resolved via effortLabel at render. */
+          const list = Array.isArray(info?.efforts)
+            ? info.efforts.filter(e => e && typeof e.id === 'string' && e.id !== '')
+            : [];
+          const def = typeof info?.defaultEffort === 'string' && info.defaultEffort !== '' ? info.defaultEffort : null;
+          setEfforts({ list, defaultEffort: def, currentEffort: selectedRef.current || def || null });
+        };
+        if (reasoning !== null && reasoning !== undefined) { seed(reasoning); return; }
         api('modelInfo', { provider, model })
-          .then(info => {
-            if (dead) return;
-            /* Wire shape is { id, name } — the visible chip text is the host's
-               own label (e.g. 轻度/中度), resolved via effortLabel at render. */
-            const list = Array.isArray(info.efforts)
-              ? info.efforts.filter(e => e && typeof e.id === 'string' && e.id !== '')
-              : [];
-            setEfforts({ list, currentEffort: effortAtRequest || info.defaultEffort || null });
-          })
-          .catch(() => { if (!dead) setEfforts({ list: [], currentEffort: effortAtRequest || null }); });
+          .then(info => { if (!dead) seed(info); })
+          .catch(() => { if (!dead) setEfforts(e => ({ ...e, list: [], currentEffort: selectedRef.current || e.defaultEffort || null })); });
         return () => { dead = true; };
-      }, [provider, model]);
+      }, [provider, model, reasoning]);
+
+      /* Follow the host's selection for this route so the rail never keeps an
+         old rung just because provider/model stayed the same. */
+      React.useEffect(() => {
+        if (!provider || !model) return;
+        setEfforts(e => {
+          const next = selected || e.defaultEffort || null;
+          return e.currentEffort === next ? e : { ...e, currentEffort: next };
+        });
+      }, [provider, model, selected]);
       return { efforts, setEfforts };
     }
 
@@ -2536,6 +2764,16 @@ window.__ModuleLoader__.load({
       const inputRef = React.useRef(null);
       const listRef = React.useRef(null);
       const provColRef = React.useRef(null);
+
+      /* The left column must follow the session's current provider when it
+         changes outside the panel (official selector, another window, host
+         normalisation). Seeded once on mount before this, it stayed on
+         whichever provider the panel opened with. */
+      const currentProvider = cur ? cur.provider : '';
+      React.useEffect(() => {
+        if (!currentProvider) return;
+        if (stocked.some(p => p.provider === currentProvider)) setActive(currentProvider);
+      }, [currentProvider, data.providers]);
 
       /*
        * Edge fades, driven by measurement rather than by a blanket mask.
@@ -2935,17 +3173,61 @@ window.__ModuleLoader__.load({
      * mount first, so it cannot self-collapse the way the old seat-watching
      * fallback did.
      */
-    function RadarDock({ sessionId, t, surface }) {
+    /*
+     * Last line of defence: a render error inside RadarDock used to unmount the
+     * whole slot entry, leaving a hole in the dock row with nothing to click.
+     * The boundary keeps a minimal pill on screen, shows the error on click,
+     * and writes the stack to the host diary through /radar/api clientLog.
+     */
+    class RadarBoundary extends React.Component {
+      constructor(props) {
+        super(props);
+        this.state = { error: null, show: false };
+      }
+      static getDerivedStateFromError(error) {
+        return { error: error || new Error('radar render failed') };
+      }
+      componentDidCatch(error, info) {
+        const text = 'RadarDock: ' + (error && error.stack ? error.stack : String(error))
+          + (info && info.componentStack ? '\ncomponentStack:' + String(info.componentStack).slice(0, 1200) : '');
+        try { api('clientLog', { where: 'boundary', message: text.slice(0, 4000) }).catch(() => {}); } catch { /* never throw from reporting */ }
+      }
+      render() {
+        if (!this.state.error) return this.props.children;
+        const cls = this.props.surface === 'hero' ? 'mr-pill mr-hero' : 'mr-pill';
+        const message = String(this.state.error && this.state.error.message ? this.state.error.message : this.state.error);
+        return h('div', { className: 'mr-root' },
+          h('style', null, CSS),
+          h('button', {
+            type: 'button', className: cls, title: '模型列表加载失败：' + message,
+            onClick: () => this.setState(s => ({ show: !s.show })),
+          }, h('span', { className: 'txt' }, '模型列表')),
+          this.state.show ? h('div', {
+            className: 'mr-pop', role: 'alert',
+            style: { left: 12, bottom: 48, maxHeight: 240, padding: 12, overflow: 'auto', fontSize: 12, whiteSpace: 'pre-wrap' },
+          }, message) : null,
+        );
+      }
+    }
+
+    function RadarDock({ sessionId, t, surface, hostCtx }) {
       const [open, setOpen] = React.useState(false);
       const [busy, setBusy] = React.useState(false);
       const triggerRef = React.useRef(null);
       const popRef = React.useRef(null);
-      const { data, setData, error, setError, load } = useRadar(sessionId);
+      const { data: hostData, setData, error: hostError, setError, load } = useRadar(sessionId);
+      const { dir, state: official } = useOfficialDirectory(hostCtx, sessionId);
+      const data = React.useMemo(() => {
+        /* A malformed official snapshot must degrade to the radar's own
+           catalog, never throw inside render. */
+        try { return mergeDirectory(official, hostData, localizerOf(hostCtx)); } catch { return hostData; }
+      }, [official, hostData]);
+      const error = hostError || (official && official.error) || '';
       const { pos, place } = usePopoverPlacement(open, triggerRef, popRef);
       const cur = data ? data.current : null;
-      const { efforts, setEfforts } = useEfforts(cur);
-      /* Credits badge: appended after the existing hooks so the hook order of
-         open/busy/refs/data/error/pos/efforts stays exactly as shipped. */
+      const { efforts, setEfforts } = useEfforts(cur, modelReasoningOf(data, cur));
+      /* Credits badge: appended after the existing hooks so the shipped
+         open/busy/refs/data/error/pos/efforts slots keep their order. */
       const { meta: credits, note: creditsNote, manual: creditsManual, refreshing, loadCredits, refresh } = useCredits();
       /* 'hero' means the New Session row, whose baseline is 28px (workspace
          chip), not the composer dock row's 22px. Geometry only — see CSS. */
@@ -2958,14 +3240,25 @@ window.__ModuleLoader__.load({
         loadCredits();
       }, [open, loadCredits]);
 
-      /* Nothing is fetched on mount. The pill always reads "模型雷达"; the route
+      const officialGroupsKey = official && Array.isArray(official.groups)
+        ? official.groups.map(g => g.id + ':' + (g.models || []).map(m => m.id).join(',')).join('|')
+        : '';
+      /* Nothing is fetched on mount. The pill always reads "模型列表"; the route
          only appears in its title attribute, and the effort chips only exist
          inside the panel. Reading the catalog plus model info here cost two
          round trips per mounted session to populate a tooltip nobody had
-         opened — so the first read happens on first open instead. */
+         opened — so the first read happens on first open instead. Opening (or
+         the official catalog changing while open) refreshes both layers: the
+         shared directory for membership/selection, and the radar's own
+         catalog for the extras it alone carries (context window, recent). */
       React.useEffect(() => {
         if (!open) return;
         load();
+        if (dir && typeof dir.load === 'function') Promise.resolve(dir.load()).catch(() => {});
+      }, [open, load, dir, officialGroupsKey]);
+
+      React.useEffect(() => {
+        if (!open) return;
         place();
         const away = (e) => {
           if (e.target.closest && (e.target.closest('.mr-pop') || e.target.closest('.mr-pill'))) return;
@@ -3006,19 +3299,27 @@ window.__ModuleLoader__.load({
           if (watcher) watcher.disconnect();
           if (anchorWatcher) anchorWatcher.disconnect();
         };
-      }, [open, load, place]);
+      }, [open, place]);
 
       const close = () => setOpen(false);
       const confirm = (selection) => {
-        setData(d => (d ? { ...d, current: selection } : d));
+        /* Only the fallback path owns data.current; with the official
+           directory the shared snapshot is the source of truth. */
+        if (!dir) setData(d => (d ? { ...d, current: selection } : d));
         close();
       };
 
       const pick = async (provider, model) => {
         setBusy(true); setError('');
         try {
-          const body = await api('select', { sessionId, provider, model });
-          confirm(body.selection);
+          if (dir) {
+            const result = await dir.select({ provider, model });
+            if (!result || result.ok !== true) throw new Error(remoteErrorText(result));
+            confirm(null);
+          } else {
+            const body = await api('select', { sessionId, provider, model });
+            confirm(body.selection);
+          }
         } catch (e) { setError(String(e && e.message ? e.message : e)); }
         finally { setBusy(false); }
       };
@@ -3040,10 +3341,15 @@ window.__ModuleLoader__.load({
         setEfforts(e => ({ ...e, currentEffort: effort }));
         setError('');
         try {
-          const body = await api('select', {
-            sessionId, provider: cur.provider, model: cur.model, reasoningEffort: effort,
-          });
-          setData(d => (d ? { ...d, current: body.selection } : d));
+          if (dir) {
+            const result = await dir.select({ provider: cur.provider, model: cur.model, reasoningEffort: effort });
+            if (!result || result.ok !== true) throw new Error(remoteErrorText(result));
+          } else {
+            const body = await api('select', {
+              sessionId, provider: cur.provider, model: cur.model, reasoningEffort: effort,
+            });
+            setData(d => (d ? { ...d, current: body.selection } : d));
+          }
         } catch (e) {
           /* Roll back only if the knob is still where this failed pick left it.
              A stale rejection must not undo a newer, successful pick. Comparing
@@ -3055,7 +3361,7 @@ window.__ModuleLoader__.load({
       };
 
       /*
-       * Keep the pill short: icon + "模型雷达" + chevron.
+       * Keep the pill short: icon + "模型列表" + chevron.
        *
        * It used to also echo the current route ("… deepseek-v4.1-flash-free"),
        * which measured 318px — nearly half of the 743px dock row. The shipped
@@ -3068,6 +3374,9 @@ window.__ModuleLoader__.load({
         : cur
           ? cur.model + (cur.reasoningEffort ? ' · ' + effortLabel(t, cur.reasoningEffort) : '')
           : '';
+      const loading = official !== null && official !== undefined
+        && (official.status === 'idle' || official.status === 'loading')
+        && (!Array.isArray(official.groups) || official.groups.length === 0);
 
       return h('div', { className: 'mr-root' },
         h('style', null, CSS),
@@ -3091,7 +3400,7 @@ window.__ModuleLoader__.load({
              pass both through and let the absent one stay undefined. */
           style: { left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight },
         },
-          data
+          data && !loading
             ? h(RadarPanel, {
               data, error, t, onDone: close, onPick: pick,
               credits,
@@ -3127,19 +3436,34 @@ window.__ModuleLoader__.load({
      * Seat: replaces the stock model trigger + popup.
      * ONLY mounted when REGISTER_SEAT is true — see the switch note at the top.
      */
-    function ModelSeat({ sessionId, t }) {
+    function ModelSeat({ sessionId, t, hostCtx }) {
       const [open, setOpen] = React.useState(false);
       const [busy, setBusy] = React.useState(false);
       const triggerRef = React.useRef(null);
       const popRef = React.useRef(null);
-      const { data, setData, error, setError, load } = useRadar(sessionId);
+      const { data: hostData, setData, error: hostError, setError, load } = useRadar(sessionId);
+      const { dir, state: official } = useOfficialDirectory(hostCtx, sessionId);
+      const data = React.useMemo(() => {
+        /* A malformed official snapshot must degrade to the radar's own
+           catalog, never throw inside render. */
+        try { return mergeDirectory(official, hostData, localizerOf(hostCtx)); } catch { return hostData; }
+      }, [official, hostData]);
+      const error = hostError || (official && official.error) || '';
       const { pos, place } = usePopoverPlacement(open, triggerRef, popRef);
       const cur = data ? data.current : null;
-      const { efforts, setEfforts } = useEfforts(cur);
+      const { efforts, setEfforts } = useEfforts(cur, modelReasoningOf(data, cur));
 
+      const officialGroupsKey = official && Array.isArray(official.groups)
+        ? official.groups.map(g => g.id + ':' + (g.models || []).map(m => m.id).join(',')).join('|')
+        : '';
       React.useEffect(() => {
         if (!open) return;
         load();
+        if (dir && typeof dir.load === 'function') Promise.resolve(dir.load()).catch(() => {});
+      }, [open, load, dir, officialGroupsKey]);
+
+      React.useEffect(() => {
+        if (!open) return;
         place();
         const away = (e) => {
           if (e.target.closest && (e.target.closest('.mr-pop') || e.target.closest('.mr-trigger'))) return;
@@ -3168,15 +3492,21 @@ window.__ModuleLoader__.load({
           window.removeEventListener('scroll', reflow, true);
           if (watcher) watcher.disconnect();
         };
-      }, [open, load, place]);
+      }, [open, place]);
 
       const close = () => setOpen(false);
       const pick = async (provider, model) => {
         setBusy(true); setError('');
         try {
-          const body = await api('select', { sessionId, provider, model });
-          setData(d => (d ? { ...d, current: body.selection } : d));
-          close();
+          if (dir) {
+            const result = await dir.select({ provider, model });
+            if (!result || result.ok !== true) throw new Error(remoteErrorText(result));
+            close();
+          } else {
+            const body = await api('select', { sessionId, provider, model });
+            setData(d => (d ? { ...d, current: body.selection } : d));
+            close();
+          }
         } catch (e) { setError(String(e && e.message ? e.message : e)); }
         finally { setBusy(false); }
       };
@@ -3197,10 +3527,15 @@ window.__ModuleLoader__.load({
         setEfforts(e => ({ ...e, currentEffort: effort }));
         setError('');
         try {
-          const body = await api('select', {
-            sessionId, provider: cur.provider, model: cur.model, reasoningEffort: effort,
-          });
-          setData(d => (d ? { ...d, current: body.selection } : d));
+          if (dir) {
+            const result = await dir.select({ provider: cur.provider, model: cur.model, reasoningEffort: effort });
+            if (!result || result.ok !== true) throw new Error(remoteErrorText(result));
+          } else {
+            const body = await api('select', {
+              sessionId, provider: cur.provider, model: cur.model, reasoningEffort: effort,
+            });
+            setData(d => (d ? { ...d, current: body.selection } : d));
+          }
         } catch (e) {
           /* Roll back only if the knob is still where this failed pick left it.
              A stale rejection must not undo a newer, successful pick. Comparing
@@ -3211,6 +3546,9 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const loading = official !== null && official !== undefined
+        && (official.status === 'idle' || official.status === 'loading')
+        && (!Array.isArray(official.groups) || official.groups.length === 0);
       const label = busy ? t('switching')
         : cur
           ? cur.model + (cur.reasoningEffort ? ' · ' + effortLabel(t, cur.reasoningEffort) : '')
@@ -3237,7 +3575,7 @@ window.__ModuleLoader__.load({
              pass both through and let the absent one stay undefined. */
           style: { left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight },
         },
-          data
+          data && !loading
             ? h(RadarPanel, {
               data, error, t, onDone: close, onPick: pick,
               /* Same props, same hook order: the rail owns its own hooks because
@@ -3272,7 +3610,7 @@ window.__ModuleLoader__.load({
             vision: '视觉', effort: '推理等级',
             effortMinimal: '最低', effortLow: '低', effortMedium: '中',
             effortHigh: '高', effortXhigh: '极高',
-            dockIdle: '模型雷达', dockTitle: '模型雷达：按提供方分组浏览全部模型（不替换输入框里的官方选择器）',
+            dockIdle: '模型列表', dockTitle: '模型列表：按提供方分组浏览全部模型（不替换输入框里的官方选择器）',
             creditsNone: '无积分快照', creditsUnknown: '快照不可用',
             creditsJustNow: '刚刷新', creditsAgo: '快照', creditsWindowSuffix: '天窗口',
             creditsCardTitle: '到期明细 · 未来 {days} 天',
@@ -3302,7 +3640,7 @@ window.__ModuleLoader__.load({
             vision: 'vision', effort: 'Effort',
             effortMinimal: 'Minimal', effortLow: 'Low', effortMedium: 'Medium',
             effortHigh: 'High', effortXhigh: 'Extra high',
-            dockIdle: 'Model radar', dockTitle: 'Model radar: browse every model grouped by provider (the shipped composer selector stays in place)',
+            dockIdle: 'Model List', dockTitle: 'Model List: browse every model grouped by provider (the shipped composer selector stays in place)',
             creditsNone: 'no credits snapshot', creditsUnknown: 'credits snapshot unavailable',
             creditsJustNow: 'credits just refreshed', creditsAgo: 'credits snapshot', creditsWindowSuffix: 'd window',
             creditsCardTitle: 'Expiring · next {days} days',
@@ -3339,7 +3677,7 @@ window.__ModuleLoader__.load({
           registrant: 'dsh-model-radar',
           locale: NS,
           inject: (sessionId) => ({ sessionId }),
-        }, (props) => h(RadarDock, { ...props, surface: 'dock', t }))), 'dsh-model-radar: composer dock entry');
+        }, (props) => h(RadarBoundary, { surface: 'dock' }, h(RadarDock, { ...props, surface: 'dock', t, hostCtx: ctx })))), 'dsh-model-radar: composer dock entry');
 
         /*
          * New Session (hero) entry. The host does NOT render composer.dock in
@@ -3364,7 +3702,7 @@ window.__ModuleLoader__.load({
           registrant: 'dsh-model-radar',
           locale: NS,
           inject: (sessionId) => ({ sessionId }),
-        }, (props) => h(RadarDock, { ...props, surface: 'hero', t }))), 'dsh-model-radar: new session entry');
+        }, (props) => h(RadarBoundary, { surface: 'hero' }, h(RadarDock, { ...props, surface: 'hero', t, hostCtx: ctx })))), 'dsh-model-radar: new session entry');
 
         /*
          * Off by default. Flipping REGISTER_SEAT to true puts the radar INTO the
@@ -3378,7 +3716,28 @@ window.__ModuleLoader__.load({
             registrant: 'dsh-model-radar',
             locale: NS,
             inject: (sessionId) => ({ sessionId }),
-          }, (props) => h(ModelSeat, { ...props, t }))), 'dsh-model-radar: model seat');
+          }, (props) => h(RadarBoundary, { surface: 'seat' }, h(ModelSeat, { ...props, t, hostCtx: ctx })))), 'dsh-model-radar: model seat');
+        }
+        /* Uncaught errors from scroll/pointer handlers (React boundaries do not
+           see those) also leave a line in the host diary. */
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          ctx.effect(() => {
+            const report = (kind, ev) => {
+              try {
+                const err = ev && (ev.error || ev.reason || ev.message);
+                const text = err && err.stack ? err.stack : String(err);
+                api('clientLog', { where: kind, message: text.slice(0, 4000) }).catch(() => {});
+              } catch { /* diagnostics must never throw */ }
+            };
+            const onError = (ev) => report('window.error', ev);
+            const onRejection = (ev) => report('unhandledrejection', ev);
+            window.addEventListener('error', onError);
+            window.addEventListener('unhandledrejection', onRejection);
+            return () => {
+              window.removeEventListener('error', onError);
+              window.removeEventListener('unhandledrejection', onRejection);
+            };
+          }, 'dsh-model-radar: client error reporter');
         }
       },
     };
